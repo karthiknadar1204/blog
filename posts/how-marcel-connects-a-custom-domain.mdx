@@ -74,35 +74,64 @@ Marcel also [prevents two projects from claiming the same verified hostname](htt
 
 </details>
 
-### How does Marcel know where to point the domain?
+### Where do `ALIAS`, `@` and the CloudFront address come from?
 
-At this point I've proved I control `kitkat.blog`. If I had an old site there, you'd still see it. I haven't changed where your browser connects.
+My blog was already running behind CloudFront, the AWS service that receives requests for it. To connect `kitkat.blog`, Marcel showed me this record to add at my DNS provider.
 
-I want visitors to reach **CloudFront**, the AWS service that receives requests for my blog. So which address should I put in DNS?
+```text
+Type     ALIAS
+Name     @
+Target   d31auj4yjg8n5c.cloudfront.net
+```
 
-Once the blog is [deployed to production](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L62-L70), Marcel [asks AWS for the hostname to use for custom domains](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L11-L20). For my blog, AWS returned `d31auj4yjg8n5c.cloudfront.net`.
+I'm asking my DNS provider to do one thing. When someone looks up `kitkat.blog`, return the IP addresses for `d31auj4yjg8n5c.cloudfront.net`.
 
-I enter that hostname twice for `kitkat.blog`, once to confirm the connection and once to send visitors there.
+Here's how Marcel fills in each field.
 
-- **TXT at `_cf-challenge`**. I publish the CloudFront hostname as text. This lets [CloudFront check](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/managed-cloudfront-certificates.html) that I want to connect `kitkat.blog` to this particular destination. [Marcel checks the value too](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L30-L48). Visitors still reach the old site.
-- **ALIAS at `@`**. Now I tell my DNS provider to look up the IP addresses for that CloudFront hostname and return them when someone asks for `kitkat.blog`. **This is the change that sends visitors to CloudFront.**
+**1. How does Marcel get `@` from `kitkat.blog`?**
 
-Why the extra TXT record? When CloudFront looks up the root domain, it sees IP addresses. The TXT record makes the exact CloudFront hostname visible too.
+I'm already editing DNS for `kitkat.blog`. My provider knows that part of the name. I only need to fill in what comes before it.
 
-Why use an ALIAS instead of an A record? I got four IPv4 addresses when I looked up `kitkat.blog`. If CloudFront changes those addresses, my DNS provider can pick up the new ones automatically.
+| What I enter in Marcel | What goes in Name |
+| --- | --- |
+| `kitkat.blog` | `@` |
+| `www.kitkat.blog` | `www` |
+| `shop.kitkat.blog` | `shop` |
 
-For `www.kitkat.blog`, I can use a [CNAME](https://www.godaddy.com/help/add-a-cname-record-19236) to point directly at the CloudFront hostname. CloudFront can see that link in DNS, so Marcel [skips the second TXT record](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L16-L23).
+For the first row, there's nothing before `kitkat.blog`. That's what `@` means here. It stands for the domain itself.
 
-Switch between the two names to compare the records.
+Marcel [finds the root domain](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L16-L18) and [shortens the name](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/setup.ts#L39-L43) for editors that fill in the rest. If the editor asks for the full name, Marcel [shows that too](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/records.tsx#L30-L41).
+
+**2. Why ALIAS for the root and CNAME for www?**
+
+For `www.kitkat.blog`, I can publish a [CNAME](https://www.godaddy.com/help/add-a-cname-record-19236). When DNS looks up `www`, it gets the CloudFront hostname and follows it to find the IP addresses.
+
+Why can't I do the same for `kitkat.blog`? A [regular CNAME](https://www.cloudflare.com/learning/dns/dns-records/dns-cname-record/) can't share its name with an NS record. The root already needs NS records.
+
+An [ALIAS](https://www.hostinger.com/support/10067986-how-to-manage-alias-records-at-hostinger/) solves that problem. I give my DNS provider the CloudFront hostname. The provider looks it up for me and answers visitors with the current IP addresses. If CloudFront changes those addresses, I can leave my DNS settings alone. Some providers call this ANAME or offer [CNAME flattening](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-zone-apex/).
+
+Here's the [rule Marcel uses](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/records.tsx#L64-L70). If the name I typed [matches the root](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L29-L40), show ALIAS. For a subdomain, show CNAME.
+
+**3. Who came up with `d31auj4yjg8n5c.cloudfront.net`?**
+
+AWS assigned it when CloudFront set up a [shared address for custom domains](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-config-options.html). AWS calls that address a *routing endpoint*.
+
+Once I've verified the name and [deployed the blog to production](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L59-L70), Marcel [calls CloudFront's `ListConnectionGroups` API](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L11-L20). It finds the enabled default group and copies its `RoutingEndpoint` field into **Target**. That's where the string starting with `d31` came from. I could connect `shop.kitkat.blog` through the same group tomorrow and get the same target.
+
+Switch between the two names below and watch the highlighted row. **Type** and **Name** change. **Target** stays the same.
 
 <DomainRecords />
 
+Marcel fills out the instructions. **I create the actual record by saving it at my DNS provider.** Anyone who still has the old answer cached may see it until its TTL expires.
+
 <details>
-<summary>Why can't I use a regular CNAME at the root too?</summary>
+<summary>Why does the CloudFront address also appear in a TXT record?</summary>
 
-A [regular CNAME](https://www.cloudflare.com/learning/dns/dns-records/dns-cname-record/) can't share its name with an NS record. The root already needs NS records.
+With a CNAME, CloudFront can look up `www.kitkat.blog` and see the exact hostname I pointed it at. Marcel [skips the extra TXT record for subdomains](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L16-L23).
 
-Providers offer [ALIAS](https://www.hostinger.com/support/10067986-how-to-manage-alias-records-at-hostinger/), ANAME or [CNAME flattening](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-zone-apex/) to solve this. They let me enter a hostname and return IP addresses to visitors. If my provider only accepts fixed IP addresses at the root, I can still connect `www` with a CNAME.
+With an ALIAS, a lookup of `kitkat.blog` returns IP addresses. The CloudFront hostname I entered is hidden. I publish it separately as text at `_cf-challenge.kitkat.blog` so [Marcel](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L30-L48) and [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/managed-cloudfront-certificates.html) can check it.
+
+The first TXT record, `_marcel`, proves I can edit DNS. The second, `_cf-challenge`, confirms which CloudFront address I chose. Only the ALIAS changes where visitors go.
 
 </details>
 

@@ -21,7 +21,7 @@ export function DomainRecords() {
         <DnsRecord type="TXT" name="_cf-challenge" value={target} />
         <DnsRecord type="ALIAS" name="@" value={target} />
       </>,
-      description: "The root needs two TXT records for verification. The last record points the root at CloudFront. Your provider may call it ANAME or offer CNAME flattening.",
+      description: "I entered kitkat.blog. The name matches the root, so Marcel shows @ and chooses ALIAS. My DNS provider looks up the target and returns its IP addresses.",
     },
     {
       label: "www.kitkat.blog",
@@ -29,7 +29,7 @@ export function DomainRecords() {
         <DnsRecord type="TXT" name="_marcel.www" value="marcel-verification=9f13…" />
         <DnsRecord type="CNAME" name="www" value={target} />
       </>,
-      description: "Marcel checks a different token at _marcel.www.kitkat.blog. The CNAME points www to CloudFront. This subdomain skips the second TXT record.",
+      description: "I entered www.kitkat.blog. Removing .kitkat.blog leaves www. Marcel chooses CNAME for this subdomain and uses the same CloudFront target.",
     },
   ]} />;
 }
