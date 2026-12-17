@@ -164,17 +164,50 @@ Only one worker at a time can make that decision. The first marks its deployment
 
 </details>
 
-<h2 id="preparing"><small>Step 4 · Preparing</small>How does the source reach the builder?</h2>
+<h2 id="preparing"><small>Step 4 · Preparing</small>Why put the blog in S3 if it's already on GitHub?</h2>
 
-When Start [claims a slot](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L55-L71), Marcel changes the status to `preparing`. The folder listing and `package.json` were enough to fill in the import form. Now the builder needs the blog posts, components and every other file at commit `ea306d3`.
+The blog just got a build slot. The **Start** function [changes the deployment to `preparing`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L29-L41). Let's follow one file, [`app/page.tsx`](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/page.tsx#L6-L18). At commit `ea306d3`, it contains the heading you see on the home page.
 
-Start asks GitHub for [an archive of the exact commit](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/prepare-build.ts#L19-L30). For a private repository, Marcel gets a token from the project's GitHub App installation. It can download the source without giving the project's build scripts that token.
+```tsx
+<h1>Karthik Nadar</h1>
+```
 
-As it unpacks the archive, Start [checks the commit recorded inside](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/source-files.ts#L59-L87). If the files belong to a different revision, the deployment stops here.
+Suppose I download the blog into `/tmp/blog` on my laptop. If I send you the path `/tmp/blog/app/page.tsx`, you still can't open it on your laptop. You have the name of the file. I have the file.
 
-On my laptop I could download the code and run the build in the same folder. On AWS, Start has its own temporary disk. The program that will run `bun install` can't see that disk.
+Marcel has the same problem. **Start downloads the code on one machine. The builder runs the commands on another.** Start's [temporary folder](https://docs.aws.amazon.com/lambda/latest/dg/configuration-ephemeral-storage.html) is private to its Lambda environment. The builder starts with its own empty work folder.
 
-I used **Amazon S3** to transfer files between the two. As the job enters the build stage, Start [packages the source with a file called `build.json`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/build-input.ts#L18-L36) and uploads the archive to S3. That file tells the builder which directory to enter, which commands to run and which variables to use.
+I used **Amazon S3** for the transfer. It's file storage that both programs can reach over the network. Here's how `app/page.tsx` gets from one to the other.
+
+1. Start [downloads the repository from GitHub](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/prepare-build.ts#L19-L30) and [checks the commit ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/source-files.ts#L59-L87) inside the archive. Even if `main` has moved, we want the file from `ea306d3`.
+2. As Marcel enters the build stage, Start [packs the source files and a short list of instructions](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/build-input.ts#L18-L36) into one compressed file. The instructions live in `build.json`. For this blog they say to work in `./`, run `bun install` and `bun run build`, then look in `.next`.
+3. Start [uploads the file to a private S3 bucket](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L17-L22) and gives the builder a temporary download link. The builder can use that link even after Start has finished.
+
+### Could the builder download the code itself?
+
+Yes. For a public repository, I could give the builder the commit ID and have it fetch the files directly from GitHub.
+
+For a private repository, the builder would also need a way to read it. I chose to keep [GitHub access in Start](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/prepare-build.ts#L19-L30). The builder can fetch this one archive without getting Marcel's GitHub token. The cost is an extra upload and download on every build.
+
+<details>
+<summary>What does the file in S3 look like?</summary>
+
+Let's shorten the deployment ID to `blog-1`. For the first attempt, Marcel [names the file](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L5-L13) `inputs/blog-1/1.tgz`. The `1` is the attempt number. A second attempt gets its own file, so it can't overwrite the first attempt's input.
+
+Here are a few entries you'd see if you unpacked it.
+
+```text
+build.json
+1/app/page.tsx
+1/app/rss.xml/route.ts
+1/package.json
+1/bun.lock
+```
+
+Start [decrypts the selected variables](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/build-input.ts#L10-L25) before writing them into `build.json`. Treat that file as sensitive. The [bucket blocks public access](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L18-L34), and Marcel sets the [signed download link](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html) to expire after ten minutes.
+
+The builder [reads and removes `build.json`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L119-L145) before it runs the commands. Those commands still receive the variables. A script in your project can read any secret you give that build.
+
+</details>
 
 <details>
 <summary>What if Start crashes while it downloads the source?</summary>
@@ -187,45 +220,80 @@ The database lock protects the decision about who gets a slot. The lease protect
 
 </details>
 
-<h2 id="building"><small>Step 5 · Building</small>Where does your code actually run?</h2>
+<h2 id="building"><small>Step 5 · Building</small>How does a new machine know how to build the blog?</h2>
 
-The blog's build script runs `next build`. Anyone who controls the repository can change that one line in `package.json` to run their own code. If I ran it on the API server, your script would share a machine with the service that handles sign-ins and everyone else's deployments.
+Try running `bun install` on a computer that doesn't have Bun installed. The command fails before it even reads `package.json`.
 
-I wanted a fresh environment for each build, with its own working directory and limits on CPU, memory and time. I also wanted to release those resources as soon as the build finished.
+I already have Bun and Node.js on my laptop. For Marcel, I wanted every build to start with those tools installed, even on a machine that has never built a Next.js app before.
+
+Why give each build a fresh place to run? I control this blog's build script. If you import your own project, *you* control what runs. Your script could use all the available memory. I want that to stop your build without taking down the API that everyone uses to sign in.
 
 ### What I set up once
 
-I built a [Docker image](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/Dockerfile) containing Node.js, Bun and Marcel's build program. An image is a reusable package of files and tools. A container is a running copy. The same image can build this blog today and a different project tomorrow.
+I made a **Docker image** containing Node.js, Bun and a program I wrote called `run.mjs`. You can see the last line of [the Dockerfile](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/Dockerfile) here.
 
-Marcel [pushes that image](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/scripts/push-builder.ts#L11-L31) to **Amazon ECR**, a registry for container images. I do that when the builder changes. Editing a paragraph in this blog doesn't require rebuilding the tools.
+```dockerfile
+ENTRYPOINT ["node", "/opt/marcel/run.mjs"]
+```
 
-I used [CloudFormation](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L9-L45) to describe the shared AWS resources in a file. Those include the registry, a private S3 bucket and the network where builds run. A [task definition](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L111-L140) specifies which image to run and how to run it.
+This tells AWS to start `run.mjs` with Node.js. I wrote that program to download the project, read `build.json` and run the commands inside it.
 
-### What happens for each deployment
+The image is a saved package of tools. A **container** is one running copy of that package. If we both deploy at the same time, AWS can start two containers from the same image. We get the same version of Bun and separate work folders.
 
-With the source in S3, Start calls [`RunTask`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L24-L45) on **Amazon ECS**, the service that starts and tracks containers. A *task* here means one run of the builder. **AWS Fargate** provides the CPU and memory for that run. This lets me [run a container to completion](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/standalone-tasks.html) without keeping a server available between builds.
+I could create the storage and configure the builder by hand in the AWS console. I wanted to be able to repeat the setup, so I described it in [a CloudFormation file](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L9-L45). AWS reads that file and creates the resources Marcel will reuse.
 
-<figure className="pipeline">
-  <div className="build-map" role="img" aria-label="Each build combines a reusable Docker image stored in ECR with the selected source archive stored in S3. The Fargate task installs dependencies, builds Next.js and uploads a ZIP to S3.">
-    <strong>Amazon ECR<small>Builder image</small></strong>
-    <strong>Amazon S3<small>Source and settings</small></strong>
-    <span>Tools</span>
-    <span>One commit</span>
-    <strong className="task">One Fargate task<small>Install dependencies, build Next.js and package the server</small></strong>
-    <span>Upload</span>
-    <strong>Amazon S3<small>Build ZIP</small></strong>
+- **Amazon ECR** stores the Docker image. I [upload a new image](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/scripts/push-builder.ts#L11-L31) when I change the builder, for example to install a newer version of Bun.
+- **Amazon S3** stores the files for individual builds. When I edit the blog heading, Marcel uploads a new source archive here.
+- An **ECS task definition** saves [the instructions for starting a container](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L111-L140). Ours specifies the image to use, how much memory to give it and where it can write files.
+
+### What changes when I edit one line?
+
+Suppose I change the heading in `app/page.tsx` from **Karthik Nadar** to **Karthik's notes** and deploy a preview. Marcel builds the blog again. I don't have to build another Docker image or run CloudFormation again.
+
+<figure className="pipeline build-example">
+  <div className="build-choice" role="group" aria-label="Choose a deployment to compare">
+    <label><input type="radio" name="blog-revision" value="first" defaultChecked />First import</label>
+    <label><input type="radio" name="blog-revision" value="edit" />After the edit</label>
   </div>
-  <figcaption>Two inputs change at different speeds. I can update the blog many times before I need a new builder image.</figcaption>
+  <div className="build-map" role="img" aria-label="The same builder image in ECR combines with a different source archive from S3 on each deployment. Each task creates a new site ZIP.">
+    <strong>Tools in ECR<small>Node.js, Bun, run.mjs</small></strong>
+    <strong>Code in S3<small className="first">Original page.tsx</small><small className="edit">Edited page.tsx</small></strong>
+    <span>Same image</span>
+    <span className="first">First commit</span>
+    <span className="edit">New commit</span>
+    <strong className="task">Fresh build container<small>bun install → bun run build</small></strong>
+    <span>Upload ZIP to S3</span>
+    <strong>Heading in the finished build<small className="first">Karthik Nadar</small><small className="edit">Karthik's notes</small></strong>
+  </div>
+  <figcaption aria-live="polite"><span className="first">Select “After the edit” to see what changes on the next deployment.</span><span className="edit">The source and the resulting page changed. Marcel reused the same Docker image.</span></figcaption>
 </figure>
 
-Each build pays a startup cost. AWS has to allocate resources and start the container. Inside it, [the builder downloads the archive](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L119-L145), reads `build.json` and enters the selected directory. Only now do `bun install` and `bun run build` run.
+### Who starts the container?
 
-Why doesn't Start just wait for the result? I gave [Start three minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L50-L73) to finish. A build gets [ten minutes by default](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L24-L33). Even a perfectly healthy build could outlast the function that launched it.
+Start calls [`RunTask`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L24-L45) on **Amazon ECS**, the AWS service that starts and tracks containers. A *task* here means one run of our builder. Start asks for one task using the saved instructions and passes in the S3 links for this deployment.
 
-Once ECS accepts the task, Start [saves its identifier](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L42-L49) and returns. The container keeps running. This is why Marcel counts active deployments in PostgreSQL. Even if AWS ran only one copy of Start at a time, it could launch several containers in succession before the first finished.
+**Fargate** supplies the CPU and memory for that task. AWS needs time to [allocate those resources, fetch the image from ECR and start the container](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/standalone-tasks.html). That's why the dashboard can say `building` before you see a single line from Bun.
+
+Inside the container, [`run.mjs` downloads and unpacks the archive](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L119-L145). Now the builder has both the tools and the blog. It runs `bun install` to get dependencies like Next.js, then `bun run build` to compile the site.
+
+### Why does Start finish before the build?
+
+Suppose the build takes six minutes. These times are illustrative. I'll show the measurements from a real deployment at the end.
+
+| Time | What happens |
+| --- | --- |
+| 10:00:00 | Start begins preparing the source. |
+| 10:00:08 | ECS accepts the request and returns a task ID. Start saves that ID and finishes. |
+| 10:00:30 | The container starts running the builder. |
+| 10:03:00 | Start would have reached its time limit if it were still waiting. The build continues. |
+| 10:06:30 | The builder has uploaded the finished site. The task stops. |
+
+I configured [a three-minute limit for Start](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L50-L73) and [a ten-minute default for the builder](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L24-L33). If Start waited for the result, it would time out halfway through a valid build. Instead, Marcel [saves the task ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L42-L49) so another function can match the result to this deployment later.
+
+There's a consequence for the two-slot limit. At 10:01, Start has finished but the blog is still using a machine. Counting running copies of Start would give us zero. PostgreSQL still shows one active deployment, so Marcel knows there's only one slot left.
 
 <details>
-<summary>What access does a build get?</summary>
+<summary>What can the container read and write?</summary>
 
 Here's part of Marcel's [task definition](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L123-L134).
 
@@ -236,17 +304,15 @@ MountPoints:
   - { SourceVolume: scratch, ContainerPath: /work, ReadOnly: false }
 ```
 
-The builder runs as a non-root user. The container's base filesystem is read-only. The project can write dependencies and output under `/work`.
+The builder runs as a non-root user. It can install dependencies in `/work` without being able to replace the copy of Bun installed in `/usr/local/bin`.
 
-For the source and result, Start creates [two signed S3 URLs](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L17-L22). One lets the builder download this attempt's input. The other lets it upload the result to one specific location. Each link [expires](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html). The builder can move those files without credentials for the whole bucket.
-
-The project's own variables are different. Start [decrypts the values](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/build-input.ts#L10-L25) before packaging them in `build.json`. The [build command gets those values](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L125-L145). A script can read any secret you make available to that build. That's one reason to keep production credentials out of previews.
+For this transfer, Marcel [creates two signed links](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L17-L22). One lets the builder download its input. The other lets it upload the result to a specific location. This lets it move the files without giving it credentials for the whole bucket.
 
 </details>
 
-### How the dashboard follows a build
+### How do you see the logs if you close the tab?
 
-Suppose you reopen the deployment page while Next.js is compiling. Start has finished and the container is still running. Where does the page get the lines you missed?
+Let's go back to 10:01. You close the dashboard after seeing event 42. At 10:02 the builder [prints](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L140-L145) `Starting build · bun run build`. You reopen the page at 10:03. Where does Marcel get the line you missed?
 
 <figure className="pipeline">
   <div className="log-map" role="img" aria-label="The Fargate builder sends output to CloudWatch Logs, which triggers Logs Lambda. The function writes events to PostgreSQL. Hono reads events in sequence and streams them to the browser.">
@@ -262,46 +328,73 @@ Suppose you reopen the deployment page while Next.js is compiling. Start has fin
     <span className="across">stream</span>
     <strong>Browser</strong>
   </div>
-  <figcaption>Build output takes a separate path back to the deployment page.</figcaption>
+  <figcaption>Even with the browser closed, the first two rows continue to work.</figcaption>
 </figure>
 
-The container writes to its console. CloudWatch Logs collects that output. A [subscription](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L99-L105) calls Marcel's Logs function, which [records new output](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-execution.ts#L79-L88) in the same history as the status changes.
+AWS collects the container's output in **CloudWatch Logs**. A [subscription](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L99-L105) calls Marcel's Logs function when new output arrives. The function [saves the lines in PostgreSQL](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-execution.ts#L79-L88) alongside the status changes.
 
-The browser opens a [server-sent events connection](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/deployments/build-progress.tsx#L17-L37), so Hono can send updates over one HTTP connection. Each saved event has a number. If your connection breaks after event 42, the browser can reconnect and [ask for everything after 42](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/deployment-stream.controller.ts#L9-L36).
+The dashboard can [ask for everything after event 42](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/deployment-stream.controller.ts#L9-L36). Once it catches up, the API keeps the connection open and sends new events as they arrive. Browsers call this [server-sent events](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/deployments/build-progress.tsx#L17-L37).
 
-Keeping that history means writing some log data twice, once in CloudWatch and again in PostgreSQL. In return, Marcel can show you the build after the container has disappeared, using the same permissions as the deployment page.
+I chose to store the output twice. CloudWatch collects it from AWS. Keeping a copy in PostgreSQL lets Marcel show you logs and status changes in order, even after the builder stops.
 
-### What survives when the container stops?
+### Why upload another file to S3?
 
-If the builder just ran `next build` and exited, we would lose the result along with its working directory.
+By 10:06 the compiled blog exists in the container's work folder. If the container exits now, we lose the files we just spent several minutes building.
 
-Marcel's [packaging code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L83-L99) finds the Next.js server in `.next/standalone`, adds the static assets and Marcel's server adapter, then collects those files into a ZIP. The builder [uploads that ZIP to S3](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L147-L163) before it exits. That file is the *build artifact*.
+So the builder [collects the Next.js server, JavaScript, CSS and Marcel's startup code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L83-L99) into `output.zip` and [uploads it to S3](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L147-L161). This ZIP is the **build artifact**. It contains the files we need to run the blog elsewhere.
 
-One detail from Piyush Garg's Vercel clone helped me here. His [API launches a Fargate task](https://github.com/piyushgarg-dev/vercel-clone/blob/8a69988450aefef68ebf8704caa6718ec666d3b4/api-server/index.js#L43-L70) and his [builder uploads its output to S3](https://github.com/piyushgarg-dev/vercel-clone/blob/8a69988450aefef68ebf8704caa6718ec666d3b4/build-server/script.js#L50-L67). I could use the same separation even though the blog needs a Next.js server as well as static files.
+| File | Who writes it? | Who needs it next? |
+| --- | --- | --- |
+| Source archive | Start downloads the chosen commit and adds the build settings. | The builder needs it to compile the blog. |
+| Finished ZIP | The builder packages the compiled blog. | The publisher needs it to put the site online. |
+
+Piyush Garg's Vercel clone helped me see how to split this work. His [API launches a Fargate task](https://github.com/piyushgarg-dev/vercel-clone/blob/8a69988450aefef68ebf8704caa6718ec666d3b4/api-server/index.js#L43-L70), and his [builder uploads its output to S3](https://github.com/piyushgarg-dev/vercel-clone/blob/8a69988450aefef68ebf8704caa6718ec666d3b4/build-server/script.js#L50-L67). For this blog I also needed a way to run the Next.js server I'd packaged.
 
 <h2 id="publishing"><small>Step 6 · Publishing</small>Who notices that the build finished?</h2>
 
-At one point I had the build running on AWS and I still had to keep my laptop open. The worker on my laptop was [asking AWS every four seconds](https://github.com/karthiknadar1204/marcel/blob/a5ad788d0faf98051c349328baff439f45be9f96/server/src/fargate.ts#L39-L64) whether the task had finished. If I put it to sleep, the container could upload a perfectly good ZIP with nobody around to publish it.
+At 10:06:30 the task stops. Start finished more than six minutes ago. How does Marcel find out?
 
-In [the current design](https://github.com/karthiknadar1204/marcel/commit/4e8f4a9a53450b95acd57a2c3a343db6103db18d), ECS [reports a change in the task's state](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_task_events.html). A rule in **EventBridge**, the AWS service that routes events, matches `STOPPED` and [sends the task ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L117) to a Lambda function called **Publish**.
+My first solution was to run a program on my laptop that [asked AWS every four seconds](https://github.com/karthiknadar1204/marcel/blob/a5ad788d0faf98051c349328baff439f45be9f96/server/src/fargate.ts#L39-L64) whether the task had finished. If I put my laptop to sleep, AWS could finish the build and leave a ZIP in S3 with nobody to publish it.
 
-A successful build and a failed build both reach `STOPPED`. Publish looks up the deployment by the task ID that Start saved. It [asks ECS how the container exited](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L88-L125) and, on success, [checks the ZIP in S3](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L24-L35). It saves a checksum, a value calculated from the file's contents. Later, Marcel compares it with the checksum that AWS reports for the published code.
+In [the current design](https://github.com/karthiknadar1204/marcel/commit/4e8f4a9a53450b95acd57a2c3a343db6103db18d), [ECS reports that the task stopped](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_task_events.html). I set up a rule in **EventBridge**, the AWS service that routes events. When it sees `STOPPED` for a build task, it [sends the task ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L117) to another Lambda function, **Publish**.
 
-Now Marcel [records “Build succeeded”](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-execution.ts#L54-L74) and changes the deployment status to `publishing`. We have the files. We still need something that can answer a web request.
+Remember the ID Start saved at 10:00:08? Publish uses that ID to find the blog deployment. It then [checks how the container exited](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L88-L125). Two very different outcomes look identical if you only look at `STOPPED`.
 
-### Why this blog needs a server
+- If `bun install` failed, [exit code 11](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L14-L22) tells Marcel to report a dependency error. There's no site to publish.
+- If the builder exited successfully, Publish [checks the uploaded ZIP](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L24-L35) and copies it to its final location in S3. AWS returns a checksum, a value calculated from the file's contents. Marcel uses it later to check that AWS received the same ZIP.
 
-My [first preview server](https://github.com/karthiknadar1204/marcel/blob/3aaf1c92985932115ff79094100adddd8952b768/server/src/preview.ts#L32-L63) could look up a hostname and return a file from S3. That worked for static pages.
+Only now does Marcel [record "Build succeeded"](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-execution.ts#L54-L74). If you tried to read the blog at this point, we'd still have a problem. A ZIP in a private bucket can't respond to a browser.
 
-This blog has an [RSS feed](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26). When a reader asks for `/rss.xml`, a Next.js handler reads the posts and builds links. If I haven't set `SITE_URL`, the handler uses the hostname from that request. Something has to run that JavaScript.
+<details>
+<summary>Which files stay in S3 after the build?</summary>
 
-I could have kept a container running for each preview. But I wanted to be able to open last week's preview without keeping last week's server running between visits. Instead, Marcel [publishes the ZIP as a numbered version](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L60) of a Lambda function belonging to the project. AWS runs the site's code when a request arrives.
+Let's call the deployment `blog-1`. [Marcel gives each file a different location](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L5-L13).
 
-You can see Lambda in three places in the [architecture diagram](#architecture). Start and Publish run code I wrote for Marcel. The new **site function** runs code from the repository you imported. A page request invokes the site function without starting another build.
+- `inputs/blog-1/1.tgz` contains the source and build settings.
+- `inputs/upload/blog-1/1.zip` holds the builder's upload.
+- `outputs/blog-1/1.zip` is the checked copy used to publish the site.
 
-### The first visitor is Marcel
+After recording the result, Marcel [asks S3 to delete the two temporary files](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L115-L125). The bucket also has [expiration rules](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L31-L34) for leftover inputs after one day and outputs after seven days. A published version of the blog can still serve requests after that ZIP expires.
 
-Publish checks that the new version's checksum matches the ZIP, then [gives it a name](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58).
+</details>
+
+### What actually runs the website?
+
+My [first preview server](https://github.com/karthiknadar1204/marcel/blob/3aaf1c92985932115ff79094100adddd8952b768/server/src/preview.ts#L32-L63) could return a file. That works if a browser requests `logo.svg` and the release contains `logo.svg`.
+
+Now take [the blog's RSS feed](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26). When someone opens `/rss.xml`, Next.js runs `app/rss.xml/route.ts`. That code reads the posts and builds the links in the feed. It uses `SITE_URL` if I set it. Otherwise, it uses the hostname from the request. We need somewhere to run that JavaScript.
+
+I could keep a server running for every deployment. If I made ten previews and opened each once, I'd have ten servers waiting for a second visit.
+
+Instead, Publish [gives the ZIP to AWS Lambda](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L60). Lambda saves it as a numbered version of the blog's own function. Let's call the first version **1**. When someone opens the blog, AWS runs version 1 to answer the request.
+
+Look at the three uses of Lambda in the [architecture diagram](#architecture). Start and Publish run Marcel's code during deployment. The site's function runs the blog's code when someone visits.
+
+### How do I know the website starts?
+
+Publishing a ZIP can succeed even if the server crashes on startup. I'd rather find that out before sending anyone the link.
+
+Publish compares the checksum AWS returned for version 1 with the one saved for the ZIP. Then it [creates an address for this deployment](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58).
 
 ```ts
 const alias = 'deploy-' + deploymentId;
@@ -310,51 +403,54 @@ const host = await routeVersion(
 );
 ```
 
-That name is an [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html). It points to a specific version of the function. Each deployment gets its own alias, which can have [its own HTTPS URL](https://docs.aws.amazon.com/lambda/latest/dg/urls-configuration.html).
+An [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html) is a name that points to a version. For a deployment ID of `blog-1` (shortened here), `deploy-blog-1` points to version 1. Marcel [creates an HTTPS URL for that alias](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L67-L88). That's the preview link.
 
-Even a production deployment gets a preview URL. Marcel opens that URL first, before it sets up the live address. Here's what happens on that first request.
+Marcel visits the link itself. On the first request, [Marcel's startup code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L8-L29) starts the Next.js server inside Lambda. It [forwards the request](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L32-L53) to Next.js and sends the reply back.
 
-1. AWS invokes the site function for the version behind the alias.
-2. In a fresh environment, [Marcel's adapter](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L8-L29) starts the packaged Next.js server and waits for it to accept connections.
-3. The adapter [forwards the request](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L32-L53) to Next.js and streams the response back.
+For this blog, [the check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46) asks whether the home page returns a successful response with some HTML. A server that crashes would fail. A typo in my heading or even a broken RSS feed could pass. The check only visits the home page.
 
-This extra startup work is one cost of serving previews on demand. The [preview check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46) has a deliberately narrow goal. Can the home page return a successful response containing some HTML? It catches a server that can't start. A broken RSS feed could still pass.
+<h2 id="ready"><small>Step 7 · Ready</small>Which version do readers see?</h2>
 
-<h2 id="ready"><small>Step 7 · Ready</small>How does the first deployment go live?</h2>
+The first import was a production deployment. The preview link works, but it opens that particular deployment. I also want an address that I can put in my profile today and keep using after a hundred edits.
 
-The preview URL identifies a particular deployment. Readers need an address they can bookmark and keep using after the next release.
+Marcel [creates a second alias called `production`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39) and points it to version 1. Then it [sets up CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L18-L37), which gives the blog a public address. When you open that address, CloudFront requests the home page from the version that `production` points to.
 
-For a new project, Marcel [points a second alias, `production`, at the same version](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39). It then [creates a CloudFront distribution](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L18-L37). CloudFront gives the project a public address and forwards requests to the URL for that alias.
+Why [test the home page again](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L55-L63)? The first request went straight to the preview URL. The second goes through CloudFront. A mistake in the CloudFront setup could leave the preview working and the live address broken.
 
-Marcel [requests the home page through CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L55-L63) as well. This check can catch a problem with the public address even if the site works at its preview URL. Once both checks pass, the worker [records `ready`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69) and [assigns the release to production](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L67) if it is still the pending deployment. The next waiting job can take the free slot.
+Once both checks pass, Marcel [records `ready`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69). If this deployment is still the one scheduled for production, Marcel [records it as the live release](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L67). The next waiting job can take the free slot.
 
-Why check which deployment is pending? Suppose I push a correction while my first build is running. If Marcel has already scheduled the correction for production, finishing the older build shouldn't overwrite that decision. The older deployment can still have its own working preview.
+### Now change the heading
 
-### What happens when you open the blog?
-
-Say the first release is version 1. I make an edit and deploy version 2 as a preview. Here's how you and I can open the same project and see different pages.
+Imagine I change `app/page.tsx` to say **Karthik's notes**. I commit the edit and deploy a preview. Marcel runs the same steps again, reuses the builder image and publishes the new ZIP as version 2.
 
 <figure className="pipeline">
-  <div className="log-map site-paths" role="img" aria-label="A reader uses the production URL through CloudFront to reach version 1. The author opens the new deployment URL directly to reach version 2. Both are versions of the same project function.">
+  <div className="log-map site-paths" role="img" aria-label="Readers see Karthik Nadar at the live URL, version 1. The preview URL opens version 2 with the new heading, Karthik's notes.">
     <strong>Live URL<small>CloudFront</small></strong>
     <span className="across">live</span>
-    <strong>Version 1<small>Published blog</small></strong>
+    <strong>Version 1<small>Karthik Nadar</small></strong>
     <strong>Preview URL<small>New deployment</small></strong>
     <span className="across">preview</span>
-    <strong>Version 2<small>My edit</small></strong>
+    <strong>Version 2<small>Karthik's notes</small></strong>
   </div>
-  <figcaption>A preview can run the edit while the public address keeps serving the published version.</figcaption>
+  <figcaption>I can review the new heading without changing what readers see.</figcaption>
 </figure>
+
+If you refresh the live page, you'll still see **Karthik Nadar**. Saving version 2 didn't change where `production` points. I can share the preview with a friend and decide later whether to release the edit.
+
+<details>
+<summary>Does every request reach the site's Lambda function?</summary>
 
 When you request `/rss.xml` on the live blog, CloudFront forwards the request to the production version. When your browser requests a JavaScript file under `/_next/static/`, CloudFront can reuse a cached copy. Marcel [configures these paths separately](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L28-L35) using [AWS's managed cache policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html).
 
-We've reached the bottom row of the diagram. The Fargate task has stopped. The request never reaches GitHub, SQS or the build worker.
+</details>
+
+The original build machine is gone. You can still read the blog because the published version lives in Lambda. Opening the site tomorrow doesn't require another trip to GitHub or another `bun install`.
 
 ## What happened when I deployed this blog
 
 I used the [Marcel CLI](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/cli-deployment.ts#L59-L76) to deploy this blog. The dashboard and the CLI both call `enqueueProjectBuild`, so I could see the same stages in the deployment history. The run I measured was a **preview**. It skipped the first production deployment's CloudFront setup and public URL check.
 
-My first attempt failed after 79 seconds. Next.js finished compiling, but Marcel rejected a symbolic link while packaging the files. Changing one line in the Next.js configuration fixed it.
+My first preview failed after 79 seconds. Next.js finished compiling, but Marcel rejected a symbolic link while packaging the files. Changing one line in the Next.js configuration fixed it.
 
 <details>
 <summary>Why did a successful Next.js build fail to deploy?</summary>

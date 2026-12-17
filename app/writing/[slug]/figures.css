@@ -131,6 +131,37 @@
   column-gap: 1rem;
 }
 
+.build-choice {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+  accent-color: var(--signal);
+}
+
+.build-choice label {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.build-choice input {
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+}
+
+.build-choice label:has(:checked) {
+  color: var(--signal);
+}
+
+.build-example:has([value="edit"]:checked) .first,
+.build-example:not(:has([value="edit"]:checked)) .edit {
+  display: none;
+}
+
 .build-map .task, .build-map .task ~ * {
   grid-column: 1 / -1;
 }
