@@ -45,16 +45,16 @@ test("a job can keep waiting after SQS removes its message", async ({ page }) =>
 test("compare the response type and production and preview headings", async ({ page }) => {
   await page.goto(post);
   const request = page.getByRole("group", { name: "What does the reader get back?" });
-  const response = request.locator(".scene:visible li").last();
-  await expect(response).toHaveText("HTML page");
+  const response = request.locator(".scene:visible li");
+  await expect(response).toHaveText(["GET /", "Blog · v1", "Next.js", "HTML page"]);
   await request.getByRole("radio", { name: "RSS feed" }).check();
-  await expect(response).toHaveText("XML feed");
+  await expect(response).toHaveText(["GET /rss.xml", "Blog · v1", "Next.js", "XML feed"]);
 
   const address = page.getByRole("group", { name: "Open the blog after the edit" });
-  const heading = address.locator(".scene:visible li").last();
+  const route = address.locator(".scene:visible li");
   await address.getByRole("radio", { name: "Preview link" }).check();
-  await expect(heading).toHaveText("Karthik’s notes");
+  await expect(route).toHaveText(["Preview link", "deploy-blog-2", "Blog · v2", "Karthik’s notes"]);
   await address.getByRole("radio", { name: "Live address" }).check();
-  await expect(heading).toHaveText("Karthik Nadar");
+  await expect(route).toHaveText(["Profile link", "production", "Blog · v1", "Karthik Nadar"]);
   await expect(request.getByRole("radio", { name: "RSS feed" })).toBeChecked();
 });

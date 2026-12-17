@@ -106,15 +106,11 @@ I use PostgreSQL, a database hosted on Neon, to keep track of the work. Let's ca
 
 The project can change over time. The [deployment keeps its own copy of the commit and commands](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L10-L28). Marcel [encrypts the variables](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L109-L116) and [copies the ones for this environment into the job](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/deployment.ts#L14-L28). If I edit `SITE_URL` while the build waits, `blog-1` still gets `https://blog.example`.
 
-### What if only half the work gets saved?
-
-Imagine PostgreSQL saves the project but the next write fails. I'd see a blog in the dashboard with no job to build it.
-
-I used Drizzle, the library Marcel uses to talk to PostgreSQL, to [save these changes together](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L124-L138). PostgreSQL calls this a [transaction](https://www.postgresql.org/docs/current/tutorial-transactions.html). If any write fails, PostgreSQL undoes the other writes in that transaction.
+We use Drizzle ORM to [save all four records in one transaction](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L124-L138).
 
 <ImportExample />
 
-A lost reply is different. Say the database saved everything and my Wi-Fi dropped before I saw the confirmation. When I repeat the import, Marcel [looks for the same owner, repository and folder](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L63-L75). That combination [has to be unique](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/project.ts#L25-L28). Marcel returns the existing project and skips creating another build.
+If my Wi-Fi drops after the transaction commits, I can retry the import. Marcel [finds the existing project](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L63-L75) by its [unique combination of owner, repository and folder](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/project.ts#L25-L28) and returns it without queuing another build.
 
 <details>
 <summary>Where does the first production deployment come from?</summary>
@@ -411,57 +407,63 @@ After recording the result, Marcel [asks S3 to delete the two temporary files](h
 
 </details>
 
-### What actually runs the website?
+### Does every project get its own Lambda function?
 
-Imagine you open the blog at 9 a.m. tomorrow. The machine that ran `bun run build` shut down yesterday. Where does the page come from?
+Yes. When Marcel publishes my blog for the first time, **Publish** [creates a Lambda function for the blog](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L60) using the ZIP in S3. AWS saves the code and settings as **version 1**.
 
-My [first preview server](https://github.com/karthiknadar1204/marcel/blob/3aaf1c92985932115ff79094100adddd8952b768/server/src/preview.ts#L32-L63) could send back an existing file. Ask for `logo.svg` and it would find `logo.svg`. That works well until you ask for something the app has to calculate.
+Marcel [names the function after the project ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L12-L15). I'll shorten the IDs to `blog` and `docs` so you can see what changes when I deploy again.
 
-Take `/rss.xml`. It's the address a feed reader checks for new posts. There's no finished `rss.xml` file in the [blog repository](https://github.com/karthiknadar1204/blog/tree/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml). There's [a small TypeScript program](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26) there instead.
+| Release | Site function | Version |
+| --- | --- | --- |
+| Blog | `marcel-site-blog` | 1 |
+| Docs | `marcel-site-docs` | 1 |
+| Blog edit | `marcel-site-blog` | 2 |
 
-Remember `SITE_URL` from the import form? With `SITE_URL=https://blog.example`, the program puts this line in the feed.
+Three deployments, two site functions. **Start** and **Publish** in the [architecture diagram](#architecture) are [shared across projects](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L64-L83). Start launches builds and Publish checks the results. Neither runs when a reader opens a page.
+
+### What Lambda does when you open a page
+
+Say I published version 1 last night. The machine that built the blog has already shut down. This morning, you open the home page and your RSS reader checks for new posts.
+
+Both requests go to **version 1 of the blog’s function**. Lambda runs the copy of Next.js we packaged yesterday. Next.js looks at the path to decide what to send back.
+
+- Your browser asks for `/`. Next.js returns the page with **Karthik Nadar** at the top.
+- Your RSS reader asks for `/rss.xml`. Next.js runs [the feed code](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26), which lists the posts and builds a link to each one.
+
+<RequestExample />
+
+Remember `SITE_URL=https://blog.example` from the import form? Here's where it shows up in the feed.
 
 ```xml
 <link>https://blog.example/</link>
 ```
 
-Change the setting for a new deployment and that line can change without editing the program. Something has to run the code to produce the response.
+I can refresh the page a hundred times. Each visit uses the published code without starting another build.
 
-### What Lambda does when you open a page
+<details>
+<summary>Does Next.js start from scratch on every visit?</summary>
 
-On my laptop, I can start a Next.js server and leave it running. I could do that for every preview on Marcel. If I created ten previews in a week and opened each once, I'd have ten servers waiting for a second visit.
+When Lambda needs a fresh environment, [Marcel starts Next.js](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L8-L29) and [forwards the request](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L32-L53) to it. AWS [can reuse that environment](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html) for later requests. The first visit can take longer, but I can keep ten previews available without running ten servers around the clock.
 
-I chose a different way to run the blog. **Publish** tells AWS Lambda [where the ZIP is in S3 and which settings to use](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L45). Lambda saves the code and settings together as a numbered version of the blog. Let's call this **version 1**.
+</details>
 
-When you visit, Lambda runs that version to answer you. Try opening two different paths on the same version.
+<h2 id="ready"><small>Step 7 · Ready</small>Which version do readers see?</h2>
 
-<RequestExample />
+On Monday I put the live blog address in my profile. The heading says **Karthik Nadar**.
 
-Here's what happens when your feed reader asks for `/rss.xml`.
+On Tuesday I deploy the edit from step 1 as a **preview**. You open the preview link I send you and see **Karthik’s notes**. At the same time, a friend opens the link in my profile and still sees **Karthik Nadar**.
 
-1. The request reaches the blog's Lambda function. In a fresh environment, [Marcel's startup code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L8-L29) starts the packaged Next.js server and waits until it can accept requests.
-2. Marcel [passes `GET /rss.xml` to Next.js](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L32-L53). Next.js runs the feed program. It reads the posts and creates the XML, including the link above.
-3. Marcel sends the response back to the feed reader. The next time someone visits, AWS [can reuse the same environment](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html) if it's still available.
+<AddressExample />
 
-Starting Next.js takes time, so a request that needs a fresh environment can take longer. In return, I can keep a link to an old preview without keeping a dedicated server running for it.
+Both links open `/` on `marcel-site-blog`. **The link determines which version answers.**
 
-### Why does Lambda appear three times in the diagram?
+- The address in my profile goes through [CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L18-L37) to [`production`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39). That name still points to version 1.
+- [Tuesday's preview link](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58) uses the name `deploy-blog-2`. It points to version 2.
 
-Lambda is the AWS service that runs each of these programs. The difference is **which program runs and what starts it**.
+AWS calls each name an [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html). When I publish a new production release, Marcel [changes which version `production` points to](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L57). My friend can refresh the same bookmark. Your preview still shows Tuesday's edit.
 
-| What happened? | Which program runs? | What does it do? |
-| --- | --- | --- |
-| SQS delivers `blog-1`. | Start | Checks for a slot and launches the build if it can. |
-| The build task stops. | Publish | Checks the result and publishes a working version if the build succeeded. |
-| You open the feed. | The blog's own function | Runs Next.js and sends back XML. |
-
-Look again at the [architecture diagram](#architecture). The first two programs run during deployment. Refreshing the feed calls only the third. You could open it a hundred times without starting another build.
-
-### How does Marcel know the link works?
-
-Imagine I upload a perfectly good ZIP, but my app crashes as soon as Next.js starts. AWS could accept the ZIP and still have no page to show you.
-
-After checking that the uploaded code matches the ZIP, Marcel [gives the deployment its own link](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58). Here's the code that chooses which version that link opens.
+<details>
+<summary>How does Marcel create the preview link?</summary>
 
 ```ts
 const alias = 'deploy-' + deploymentId;
@@ -470,32 +472,15 @@ const host = await routeVersion(
 );
 ```
 
-Substitute the ID we've been using. The first line creates the name `deploy-blog-1`. The second tells AWS that anyone opening its [HTTPS URL](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L67-L88) should get version 1. AWS calls that name an [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html).
+For Tuesday's preview, `projectId` selects the blog function, `deploymentId` gives us the name `deploy-blog-2`, and `version` is `2`. [The `routeVersion` function](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L67-L88) connects the name to that version and returns its HTTPS hostname.
 
-Marcel is the first visitor. It opens the preview URL and [checks the response](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46). If the server crashes and returns an error, the deployment fails. If the home page returns a successful response with some HTML, it passes.
+</details>
 
-There's a limit to that test. I could misspell my name on the home page or break `/rss.xml` and still pass. Marcel only requested `/`.
+### What does Marcel check before it says Ready?
 
-<h2 id="ready"><small>Step 7 · Ready</small>Which version do readers see?</h2>
+Marcel [opens the preview home page](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46) and checks for a successful response with some HTML. On Monday, when it first set up the live address, it [checked the home page through CloudFront too](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L55-L63). That catches a case where the preview works but the public address returns an error.
 
-I need two links for two different reasons. When I send you an edit to review, I want you to keep seeing that exact edit. When I put the blog in my profile, I want that address to show the latest version I've released.
-
-For the first import, Marcel points both links to version 1.
-
-- **Preview link.** The deployment has its own name, `deploy-blog-1`. Its URL opens version 1.
-- **Live link.** Marcel [creates another name, `production`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39), and [puts CloudFront in front of it](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L18-L37). CloudFront receives requests at a stable public address. For the home page, it asks the version selected by `production` for a response.
-
-Marcel [requests the home page a second time](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L55-L63), this time through CloudFront. Imagine the preview opens correctly but CloudFront points at the wrong server and returns an error. Testing only the preview would miss that failure.
-
-After both checks pass, Marcel [records `ready`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69). If `blog-1` is still the deployment selected for production, Marcel [records it as the live release](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L67). This is also when my docs site from the [queue example](#queued) gets another chance to start.
-
-### What happens to the edit from step 1?
-
-Let's say I deploy **Karthik's notes** as a preview. The new deployment, `blog-2`, gets version 2. Its preview link opens the edit. What will you see if you refresh the link in my profile?
-
-<AddressExample />
-
-You still see **Karthik Nadar**. The live address follows `production`, and `production` still points to version 1. When I release a new version, Marcel can [change which version `production` points to](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L57) without asking you to update your bookmark.
+Once the checks pass, Marcel [marks the deployment `ready`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69). Both deployments are ready, but only Monday's [went live](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L67).
 
 <details>
 <summary>Does every request reach the site's Lambda function?</summary>
@@ -503,8 +488,6 @@ You still see **Karthik Nadar**. The live address follows `production`, and `pro
 When you request `/rss.xml` on the live blog, CloudFront forwards the request to the production version. When your browser requests a JavaScript file under `/_next/static/`, CloudFront can reuse a cached copy. Marcel [configures these paths separately](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L28-L35) using [AWS's managed cache policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html).
 
 </details>
-
-The original build machine is gone. The blog still works because Lambda has a published copy of the server and its files. Nobody has to fetch the source from GitHub or run `bun install` when you open the page.
 
 ## What happened when I deployed this blog
 

@@ -145,13 +145,13 @@ export function RequestExample() {
   return <Example name="request" title="What does the reader get back?" scenes={[
     {
       label: "Home page",
-      content: <Path steps={["GET /", "Blog function", "Next.js", "HTML page"]} />,
-      description: "The browser displays the heading Karthik Nadar. The build finished earlier.",
+      content: <Path steps={["GET /", "Blog · v1", "Next.js", "HTML page"]} />,
+      description: "Your browser opens the home page. Version 1 of marcel-site-blog returns the heading Karthik Nadar.",
     },
     {
       label: "RSS feed",
-      content: <Path steps={["GET /rss.xml", "Blog function", "Next.js", "XML feed"]} />,
-      description: "The same version of the blog runs the feed handler. The feed reader gets XML with a link to https://blog.example/.",
+      content: <Path steps={["GET /rss.xml", "Blog · v1", "Next.js", "XML feed"]} />,
+      description: "Your RSS reader asks the same function, marcel-site-blog, for a list of posts. Only the path changed.",
     },
   ]} />;
 }
@@ -160,13 +160,13 @@ export function AddressExample() {
   return <Example name="address" title="Open the blog after the edit" scenes={[
     {
       label: "Live address",
-      content: <Path steps={["CloudFront", "production", "Version 1", "Karthik Nadar"]} />,
-      description: "Readers using the address in my profile still see the original heading.",
+      content: <Path steps={["Profile link", "production", "Blog · v1", "Karthik Nadar"]} />,
+      description: "Your friend opens the link in my profile. CloudFront still sends that request to Monday’s version.",
     },
     {
       label: "Preview link",
-      content: <Path steps={["Preview URL", "deploy-blog-2", "Version 2", "Karthik’s notes"]} />,
-      description: "I see the new heading. The preview link goes directly to the second deployment.",
+      content: <Path steps={["Preview link", "deploy-blog-2", "Blog · v2", "Karthik’s notes"]} />,
+      description: "You open the link I sent you. It goes straight to Tuesday’s version of the same blog function.",
     },
   ]} />;
 }
