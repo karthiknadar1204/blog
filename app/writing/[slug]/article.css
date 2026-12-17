@@ -1,3 +1,8 @@
+@import "./deployment-examples.css";
+@import "./scheduling-examples.css";
+@import "./hosting-examples.css";
+@import "./figures.css";
+
 article > time {
   display: block;
   margin-top: 0.875rem;
@@ -15,6 +20,36 @@ article .prose {
 
 .prose h2 {
   font-size: 1.45em;
+}
+
+.prose h2 small {
+  display: block;
+  margin-bottom: 0.55rem;
+  color: var(--muted);
+  font: 450 0.8125rem/1.5 var(--font-geist-mono), monospace;
+  letter-spacing: normal;
+}
+
+.prose details {
+  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  font-size: 0.95em;
+}
+
+.prose summary {
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.prose summary::marker {
+  color: var(--muted);
+}
+
+.prose details > * + * {
+  margin-block: 1em 0;
 }
 
 .prose h3 {
@@ -103,6 +138,7 @@ article .prose {
   border-radius: 0.625rem;
   background-color: var(--wash) !important;
   tab-size: 2;
+  white-space: pre-wrap;
 }
 
 .dark .shiki, .dark .shiki span {
@@ -113,4 +149,22 @@ article .prose {
   display: inline-block;
   font-size: 0.9375rem;
   margin-top: 3.5rem;
+}
+
+@media (max-width: 36rem) {
+  .prose pre {
+    padding: 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .prose .shiki code {
+    white-space: normal;
+  }
+
+  .prose .shiki .line {
+    display: block;
+    white-space: pre-wrap;
+    padding-left: 1.5em;
+    text-indent: -1.5em;
+  }
 }

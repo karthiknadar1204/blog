@@ -1,0 +1,226 @@
+.prose :is(.pipeline, .stage-times) {
+  --signal: light-dark(#04745b, #61d5b4);
+  --wire: color-mix(in srgb, var(--signal) 70%, var(--muted));
+  margin-block: 2rem;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.pipeline-map, .log-map, .build-map {
+  display: grid;
+  grid-template-columns: 1fr 26% 1fr;
+  container-type: inline-size;
+  padding: clamp(0.75rem, 4vw, 2rem);
+  border-radius: 0.75rem;
+  background: radial-gradient(var(--line) 0.85px, transparent 1px) center / 12px 12px;
+  border: 1px solid var(--line);
+  text-align: center;
+}
+
+.pipeline-map .down {
+  height: 2.75rem;
+}
+
+.pipeline strong {
+  display: grid;
+  align-content: center;
+  min-height: 3.25rem;
+  padding: 0.5rem 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--ink) 19%, var(--paper));
+  border-radius: 0.5rem;
+  background: var(--paper);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 4%);
+}
+
+.pipeline .store {
+  grid-column: 3;
+  grid-row: span 3;
+}
+
+.pipeline :is(.store, .task) {
+  background: color-mix(in srgb, var(--signal) 5%, var(--paper));
+  border-color: color-mix(in srgb, var(--signal) 32%, var(--paper));
+}
+
+.pipeline small {
+  margin-top: 0.3rem;
+  font-size: 0.9em;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.down, .across {
+  position: relative;
+  color: var(--signal);
+  font-size: 0.86em;
+  font-weight: 500;
+  align-self: center;
+}
+
+.down {
+  --axis: 18.5cqw;
+  grid-column: 1 / 3;
+  display: flex;
+  align-items: center;
+  height: 3.5rem;
+  padding-left: calc(var(--axis) + 0.75rem);
+}
+
+.down + strong {
+  grid-column: 1;
+}
+
+.down.right {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  padding: 0 calc(var(--axis) + 0.75rem) 0 0;
+}
+
+.down::before, .down::after, .across::after {
+  position: absolute;
+  content: "";
+  background: var(--wire);
+}
+
+.down::before, .down::after {
+  left: var(--axis);
+  transform: translateX(-50%);
+}
+
+.down.right::before, .down.right::after {
+  left: calc(100% - var(--axis));
+}
+
+.down::before {
+  width: 1px;
+  height: 100%;
+}
+
+.down::after {
+  bottom: 1px;
+  width: 7px;
+  height: 6px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.across {
+  background: linear-gradient(var(--wire), var(--wire)) center bottom / 100% 1px no-repeat;
+  padding-bottom: 0.22rem;
+  transform: translateY(-50%);
+}
+
+.across::after {
+  right: 0;
+  bottom: -3px;
+  width: 6px;
+  height: 7px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.reverse::after {
+  left: 0;
+  transform: rotate(180deg);
+}
+
+.build-map {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1rem;
+}
+
+.build-choice {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+  accent-color: var(--signal);
+}
+
+.build-choice label {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.build-choice input {
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+}
+
+.build-choice label:has(:checked) {
+  color: var(--signal);
+}
+
+.build-example:has([value="edit"]:checked) .first,
+.build-example:not(:has([value="edit"]:checked)) .edit {
+  display: none;
+}
+
+.build-map .task, .build-map .task ~ * {
+  grid-column: 1 / -1;
+}
+
+.build-map strong {
+  padding: 0.9rem 0.5rem;
+}
+
+.build-map span {
+  display: grid;
+  justify-items: center;
+  color: var(--signal);
+  padding-top: 0.375rem;
+  font-size: 0.875em;
+}
+
+.build-map span::after {
+  content: "";
+  height: 1.6rem;
+  width: 7px;
+  margin-top: 0.25rem;
+  background: var(--wire);
+  clip-path: polygon(3px 0, 4px 0, 4px 75%, 100% 75%, 50% 100%, 0 75%, 3px 75%);
+}
+
+.stage-times > a {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr 4.25rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.75rem;
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+}
+
+.stage-times a span:first-child {
+  text-decoration: underline;
+  text-decoration-color: var(--muted);
+}
+
+.stage-times a:is(:hover, :focus-visible) span:first-child {
+  color: var(--signal);
+}
+
+.stage-times span:nth-child(2) {
+  height: 0.625rem;
+  border-radius: 2px;
+  background: var(--signal);
+}
+
+.stage-times span:last-child {
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 0.875rem;
+  text-align: right;
+}
+
+.prose :is(.pipeline, .stage-times) figcaption {
+  margin: 0.875rem auto 0;
+  max-width: 54ch;
+  line-height: 1.55;
+  text-wrap: balance;
+}
+
+@media (max-width: 30rem) {
+  .prose .pipeline { font-size: 0.875rem; }
+}

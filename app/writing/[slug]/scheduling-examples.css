@@ -1,0 +1,122 @@
+.count-grids, .burst-slots, .owner-jobs, .capacity-state {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  font-size: 0.84375rem;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.count-grids > div, .burst-slots span {
+  border: 1px solid var(--line);
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+}
+
+.count-grids b, .burst-slots b, .owner-jobs b, .capacity-state b {
+  display: block;
+  color: var(--ink);
+  font-weight: 550;
+  font-size: 1rem;
+}
+
+.count-grids b {
+  font-size: 1.625rem;
+  letter-spacing: -0.035em;
+}
+
+.count-grids svg {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+  color: var(--ink);
+}
+
+.count-grids > div:last-child svg, .burst-slots b, .selected-jobs b {
+  color: var(--accent);
+}
+
+.burst-slots {
+  margin-top: 0.75rem;
+}
+
+.burst-slots span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.5rem 0.75rem;
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--accent) 25%, var(--paper));
+}
+
+.owner-jobs, .capacity-state {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.owner-jobs span + span, .capacity-state > div:nth-child(2), .capacity-state > div:nth-child(3) {
+  border-left: 1px solid var(--line);
+}
+
+.selected-jobs {
+  margin-top: 0.875rem;
+  padding-block: 0.625rem;
+  text-align: center;
+  border-block: 1px solid var(--line);
+}
+
+.capacity-scale {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 0.625rem;
+  margin-top: 0.5rem;
+}
+
+.capacity-scale div, .capacity-scale i {
+  height: 0.625rem;
+  border-radius: 0.25rem;
+}
+
+.capacity-scale div {
+  flex: 1;
+  background: var(--wash);
+}
+
+.capacity-scale i {
+  display: block;
+  background: var(--accent);
+}
+
+.scheduler-path > b {
+  display: block;
+  color: var(--ink);
+  font-weight: 550;
+  margin-bottom: 0.625rem;
+}
+
+.scheduler-path .request-path {
+  margin: 0;
+}
+
+@media (max-width: 26rem) {
+  .count-grids > div, .burst-slots span {
+    padding: 0.5rem 0.375rem;
+  }
+
+  .burst-slots span {
+    display: block;
+  }
+
+  .capacity-state {
+    gap: 0.25rem;
+  }
+
+  .capacity-state span {
+    font-size: 0.75rem;
+  }
+
+  .scene-picker:has(input:is([name="capacity"], [name="reservation"])) label {
+    font-size: 0.8125rem;
+  }
+}

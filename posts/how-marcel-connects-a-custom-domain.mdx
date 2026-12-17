@@ -1,0 +1,198 @@
+---
+title: What happens when you add a custom domain?
+date: 2026-12-17
+description: Who decides which DNS records to add? I built custom domains into Marcel to find out how a hostname reaches a project and what makes a browser redirect.
+---
+
+I got curious about how custom domains work when I tried to explain why `www` sometimes disappears from the address bar.
+
+Suppose I point `www.kitkat.blog` and `kitkat.blog` at the same website. How would my browser know which address I prefer? Who tells it to switch?
+
+I had a similar question about the setup. I type my domain into a deployment platform, and a few seconds later it gives me a list of DNS records to add. Where did those values come from? How can the platform check that I added them without access to my DNS account?
+
+I worked through both questions while building [Marcel](https://github.com/karthiknadar1204/marcel/tree/da8d138110e920746dd6d59cfe16ae4c703c287c), my own small version of Vercel.
+
+## What do the names in a DNS editor mean?
+
+Take `https://www.kitkat.blog/about`. The **hostname** is `www.kitkat.blog`. The **root domain**, also called the **apex**, is `kitkat.blog`. Adding `www` gives me a **subdomain**. The path, `/about`, matters later.
+
+When I type that address into my browser, it needs a number it can use to reach a server. That number is an **IP address**. The [Domain Name System (DNS)](https://www.cloudflare.com/learning/dns/what-is-dns/) helps it find one.
+
+A [DNS record](https://www.cloudflare.com/learning/dns/dns-records/) is one instruction about a name. Suppose I enter `www` under **Name**, `A` under **Type** and `192.0.2.10` under **Value**. I've just told browsers looking for `www.kitkat.blog` which IP address to try.
+
+| Type | What it means and what it does |
+| --- | --- |
+| **A** | **Address**. The browser connects to the IPv4 address you enter, like `192.0.2.10`. |
+| **AAAA** | **IPv6 address**. An AAAA record (pronounced “quad A”) does the same job as A for the newer IP address format, like `2001:db8::10`. |
+| **CNAME** | **Canonical name**. DNS follows one name to another. If `www` points to `kitkat.blog`, DNS looks up the address of `kitkat.blog`. The browser still asks for `www.kitkat.blog`. |
+| **TXT** | **Text**. You publish a message anyone can read. Marcel checks for a code here to see who can edit the domain. |
+| **NS** | **Name server**. Identifies a server that publishes your DNS records. A lookup service uses it to find out where to ask for the domain's A or TXT records. |
+
+Two fields are easy to overlook in the DNS editor.
+
+- **Name**. Many editors add `.kitkat.blog` for me. I enter `www` for `www.kitkat.blog`, or `@` for `kitkat.blog` itself.
+- **TTL** means *time to live*. A DNS lookup service, called a resolver, can reuse an answer for this many seconds. With a TTL of `300`, someone who looked up my site a minute before I changed its address could keep getting the [old address for four more minutes](https://jvns.ca/blog/2021/12/06/dns-doesn-t-propagate/).
+
+<details>
+<summary>What about MX, CAA and SRV?</summary>
+
+- [MX](https://www.cloudflare.com/learning/dns/dns-records/dns-mx-record/) means *mail exchange*. It tells other servers where to deliver email addressed to `hello@kitkat.blog`.
+- [CAA](https://letsencrypt.org/docs/caa/) means *certification authority authorization*. It lets me specify which companies can issue HTTPS certificates for my domain.
+- [SRV](https://www.cloudflare.com/learning/dns/dns-records/dns-srv-record/) means *service*. It tells an app which server and port to use for a service such as voice calls.
+
+</details>
+
+## Where do the values come from?
+
+I can buy `kitkat.blog` from one company, manage its DNS at another and host the blog on Marcel. My **registrar** handles the registration. My **DNS provider** runs the [nameservers](https://www.cloudflare.com/learning/dns/dns-records/dns-ns-record/). One company can do both.
+
+Marcel reads public DNS records. It can check the changes I make at GoDaddy, Hostinger or another DNS provider without signing in to my account.
+
+### Why does Marcel ask me to add a TXT record?
+
+Suppose you and I both type `kitkat.blog` into Marcel. Which one of us should get to publish a site there?
+
+Marcel gives each of us a [different random code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/domain.ts#L6-L12). Say mine starts with `7c92` and yours starts with `b815`. I'll shorten the codes here.
+
+1. I add a TXT record named `_marcel` with the [value Marcel gave me](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L8-L10), `marcel-verification=7c92…`.
+2. I click **Verify**. Marcel asks DNS what text is published at `_marcel.kitkat.blog`.
+3. DNS returns my code. Marcel [compares the full value](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L84-L89) with the one it [saved for my project](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain.ts#L96-L108). They match, so my project gets verified.
+
+You can read my code too. But your project needs `b815…`, and you'd have to change the DNS record to put it there. **The proof is being able to change the record.**
+
+<details>
+<summary>How can I see the answer Marcel gets?</summary>
+
+I can run [`dig`](https://jvns.ca/blog/2021/12/04/how-to-use-dig/) in a terminal to look up the same record. With the shortened example above, I'd see this.
+
+```bash
+$ dig +short TXT _marcel.kitkat.blog
+"marcel-verification=7c92…"
+```
+
+Marcel also [prevents two projects from claiming the same verified hostname](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/domain.ts#L24-L26).
+
+</details>
+
+### Where do `ALIAS`, `@` and the CloudFront address come from?
+
+My blog was already running behind CloudFront, the AWS service that receives requests for it. To connect `kitkat.blog`, Marcel showed me this record to add at my DNS provider.
+
+```text
+Type     ALIAS
+Name     @
+Target   d31auj4yjg8n5c.cloudfront.net
+```
+
+I'm asking my DNS provider to do one thing. When someone looks up `kitkat.blog`, return the IP addresses for `d31auj4yjg8n5c.cloudfront.net`.
+
+Here's how Marcel fills in each field.
+
+**1. How does Marcel get `@` from `kitkat.blog`?**
+
+I'm already editing DNS for `kitkat.blog`. My provider knows that part of the name. I only need to fill in what comes before it.
+
+| What I enter in Marcel | What goes in Name |
+| --- | --- |
+| `kitkat.blog` | `@` |
+| `www.kitkat.blog` | `www` |
+| `shop.kitkat.blog` | `shop` |
+
+For the first row, there's nothing before `kitkat.blog`. That's what `@` means here. It stands for the domain itself.
+
+Marcel [finds the root domain](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L16-L18) and [shortens the name](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/setup.ts#L39-L43) for editors that fill in the rest. If the editor asks for the full name, Marcel [shows that too](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/records.tsx#L30-L41).
+
+**2. Why ALIAS for the root and CNAME for www?**
+
+For `www.kitkat.blog`, I can publish a [CNAME](https://www.godaddy.com/help/add-a-cname-record-19236). When DNS looks up `www`, it gets the CloudFront hostname and follows it to find the IP addresses.
+
+Why can't I do the same for `kitkat.blog`? A [regular CNAME](https://www.cloudflare.com/learning/dns/dns-records/dns-cname-record/) can't share its name with an NS record. The root already needs NS records.
+
+An [ALIAS](https://www.hostinger.com/support/10067986-how-to-manage-alias-records-at-hostinger/) solves that problem. I give my DNS provider the CloudFront hostname. The provider looks it up for me and answers visitors with the current IP addresses. If CloudFront changes those addresses, I can leave my DNS settings alone. Some providers call this ANAME or offer [CNAME flattening](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-zone-apex/).
+
+Here's the [rule Marcel uses](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/records.tsx#L64-L70). If the name I typed [matches the root](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L29-L40), show ALIAS. For a subdomain, show CNAME.
+
+**3. Who came up with `d31auj4yjg8n5c.cloudfront.net`?**
+
+AWS assigned it when CloudFront set up a [shared address for custom domains](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-config-options.html). AWS calls that address a *routing endpoint*.
+
+Once I've verified the name and [deployed the blog to production](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L59-L70), Marcel [calls CloudFront's `ListConnectionGroups` API](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L11-L20). It finds the enabled default group and copies its `RoutingEndpoint` field into **Target**. That's where the string starting with `d31` came from. I could connect `shop.kitkat.blog` through the same group tomorrow and get the same target.
+
+Switch between the two names below and watch the highlighted row. **Type** and **Name** change. **Target** stays the same.
+
+<DomainRecords />
+
+Marcel fills out the instructions. **I create the actual record by saving it at my DNS provider.** Anyone who still has the old answer cached may see it until its TTL expires.
+
+<details>
+<summary>Why does the CloudFront address also appear in a TXT record?</summary>
+
+With a CNAME, CloudFront can look up `www.kitkat.blog` and see the exact hostname I pointed it at. Marcel [skips the extra TXT record for subdomains](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L16-L23).
+
+With an ALIAS, a lookup of `kitkat.blog` returns IP addresses. The CloudFront hostname I entered is hidden. I publish it separately as text at `_cf-challenge.kitkat.blog` so [Marcel](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L30-L48) and [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/managed-cloudfront-certificates.html) can check it.
+
+The first TXT record, `_marcel`, proves I can edit DNS. The second, `_cf-challenge`, confirms which CloudFront address I chose. Only the ALIAS changes where visitors go.
+
+</details>
+
+## How does CloudFront know which site to serve?
+
+Imagine I host my blog and a photo gallery on Marcel. I point both domains at the same CloudFront address. You open `kitkat.blog` and I open `photos.example.com`. We both request `/`. Why do you get a list of posts while I get a grid of photos?
+
+When I connect a domain, Marcel [registers its name with CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L38-L48) and [tells CloudFront where to fetch that project's site](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L75-L94). For those two projects, the result would look like this.
+
+| Requested hostname | Project |
+| --- | --- |
+| `kitkat.blog` | My blog |
+| `photos.example.com` | Photo gallery |
+
+**The browser sends the original hostname with the request.** Here's what happens when you open `kitkat.blog`.
+
+1. Your browser connects to CloudFront and [checks the HTTPS certificate](https://www.cloudflare.com/learning/ssl/what-happens-in-a-tls-handshake/) for `kitkat.blog`. If the certificate only covers the gallery, your browser stops here.
+2. The browser asks for `/` on `kitkat.blog`. CloudFront [reads the hostname](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/CNAMEs.html) in the request's `Host` field and finds the blog's entry.
+3. CloudFront requests `/` from the [production version of my blog](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L62-L65) and returns the page. You see my posts, and the address bar still says `kitkat.blog`.
+
+That's why Marcel shows two different states. **Verified** means I proved I can edit DNS. **Active** means [Marcel also checked the routing and certificate](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L57-L87) so visitors can open the site over HTTPS.
+
+<details>
+<summary>What if the domain already serves a live site?</summary>
+
+Marcel's [existing traffic option](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/setup.ts#L16-L25) lets you keep DNS pointed at the old host. You temporarily redirect just the certificate validation path there. Once HTTPS is ready, you switch the site's traffic.
+
+</details>
+
+## So who removes the www?
+
+Marcel suggested pointing `www` directly at CloudFront. When I checked my blog, `www` already pointed at the root domain instead. Was that CNAME enough to make the browser switch?
+
+```bash
+$ dig +short CNAME www.kitkat.blog
+kitkat.blog.
+```
+
+The CNAME led my browser to an IP address for `kitkat.blog`. The address bar still said `www.kitkat.blog`, so the browser needed a certificate covering `www.kitkat.blog`. In my test, the secure connection failed before the browser could receive a redirect.
+
+<DomainRedirect />
+
+Once both names are active, I can [make the root domain primary](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain.ts#L77-L93) and enable redirects for `www`. Marcel [publishes a small function to CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L49-L60) that runs when a request arrives.
+
+I ran [that function](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L22-L41) locally with `https://www.kitkat.blog/about?ref=home`. It returned this response.
+
+```text
+308 Permanent Redirect
+Location: https://kitkat.blog/about?ref=home
+```
+
+The `308` tells the browser to [make a second request](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/308) using the address in `Location`. I still land on `/about` and keep `?ref=home`.
+
+DNS helped the browser find a server. **The HTTP response told it to drop the `www`.**
+
+## What happens when I disconnect the domain?
+
+If `www` still redirects to `kitkat.blog`, Marcel asks me to [turn off that redirect or choose a new primary domain](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain.ts#L59-L69) first.
+
+Marcel marks the hostname for removal, [disables its CloudFront configuration](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L90-L102) and waits for that change to finish. A [background job](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/domain-checks.ts#L6-L26) checks again until Marcel can delete the configuration and its database entry. The project still works at its generated address.
+
+The DNS records stay with my provider. If I'm moving the site, I point the domain to the new host before disconnecting it from Marcel. If I'm retiring it, I remove the old routing and verification records. Marcel also [requires all custom domains to be disconnected](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L100-L109) before deleting a project.
+
+If I come back and add the very same domain, Marcel generates a fresh token. Whoever controls the domain today has to be able to publish it.

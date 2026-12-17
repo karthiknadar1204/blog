@@ -1,0 +1,335 @@
+---
+title: What happens when 500 users click Deploy at the same time?
+date: 2026-12-17
+description: I queued 500 deployments in PostgreSQL to see who gets to build first. Here's how Marcel uses SQS, why 498 jobs can wait when SQS is empty, and what I'd change.
+---
+
+Imagine you click **Deploy** at 10 a.m. and so do 499 other people. Two builds start. Yours says **Queued**.
+
+I check Amazon SQS, the message queue I use to start deployments. It's empty.
+
+Where are the other 498 deployments?
+
+I'm building [Marcel](https://github.com/karthiknadar1204/marcel/tree/da8d138110e920746dd6d59cfe16ae4c703c287c), a small deployment platform inspired by Vercel. In [the first post](/writing/what-happens-when-you-click-deploy) I followed this blog from a GitHub commit to a live URL. This time I wanted to know how long you'd have to wait for a turn, and why I ended up with both PostgreSQL and a message queue.
+
+## I queued 500 deployments
+
+In Marcel, a build runs in a container on AWS Fargate. I could ask AWS to start a container for every click, as in this [example from Piyush Garg](https://github.com/piyushgarg-dev/vercel-clone/blob/8a69988450aefef68ebf8704caa6718ec666d3b4/api-server/index.js#L43-L70). Then a burst of requests could start hundreds of billable tasks. I wanted control over how many ran at once.
+
+I gave Marcel two slots. A deployment takes a slot when it starts preparing the source and gives it back when it finishes.
+
+I created 500 test owners with one project each and submitted 500 previews. I kept the first two deployments in preparation while Marcel checked the remaining IDs.
+
+Here's what I read back from PostgreSQL.
+
+| When I checked | Queued | Preparing |
+| --- | ---: | ---: |
+| After all 500 requests were saved | 500 | 0 |
+| After all 500 IDs were checked | 498 | 2 |
+
+I ran this part locally on PostgreSQL 16.11. I didn't send 500 messages to AWS or pay for 500 builds. The database counts are from that run. The diagrams below show how the AWS side could play out.
+
+<details>
+<summary>What exactly did I run?</summary>
+
+I used [Marcel at `da8d138`](https://github.com/karthiknadar1204/marcel/tree/da8d138110e920746dd6d59cfe16ae4c703c287c/server) with a fresh local database. In a temporary copy I used Drizzle's `node-postgres` driver instead of its Neon driver. I kept Marcel's schema and scheduling functions unchanged.
+
+I followed the setup in [Marcel's queue tests](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/tests/build-queue.test.ts#L33-L66). I called `queueDeployment` for all 500 owners with distinct request IDs, then called `reserveBuild` twice at a time. This is the loop I used, formatted for the page.
+
+```ts
+const leases = []
+for (let i = 0; i < ids.length; i += 2) {
+  const pair = await Promise.all(
+    ids.slice(i, i + 2).map(id => reserveBuild(id))
+  )
+  leases.push(...pair.filter(Boolean))
+}
+```
+
+A successful call returns a claim on the job. I got two claims. I checked the counts independently with this query.
+
+```sql
+SELECT status, count(*)
+FROM deployments
+GROUP BY status;
+```
+
+The test starts at Marcel's service layer. Measuring how many HTTP requests the API can accept per second would take a different test.
+
+</details>
+
+## How can SQS be empty with 498 jobs waiting?
+
+I made two separate decisions when I built Marcel. I wanted to show you the status of a deployment even if you closed the tab. So I [saved the work in PostgreSQL](https://github.com/karthiknadar1204/marcel/commit/9cd2cb0be85d58c032bb94d7fe4fed40afe1812f). Later, I wanted AWS to run a worker when a request arrived. I [added Amazon Simple Queue Service (SQS)](https://github.com/karthiknadar1204/marcel/commit/4e8f4a9a53450b95acd57a2c3a343db6103db18d) to do that.
+
+<figure className="pipeline" id="architecture">
+  <div className="pipeline-map" role="img" aria-label="The API saves jobs in PostgreSQL, then sends IDs through SQS. Start checks PostgreSQL for a free slot. Only a successful claim leads to a Fargate task.">
+    <strong>Marcel API<small>500 requests</small></strong>
+    <span className="across">saves</span>
+    <strong className="store">PostgreSQL<small>Jobs and<br />slot usage</small></strong>
+    <span className="down">IDs via SQS</span>
+    <strong>Start<small>AWS Lambda</small></strong>
+    <span className="across">checks</span>
+    <span className="down">Slot available</span>
+    <strong className="task">Fargate<small>Runs the build</small></strong>
+  </div>
+  <figcaption>Every new job gets a database row. Only a job with a slot can start a build.</figcaption>
+</figure>
+
+Suppose your deployment is job 3. I'll use small numbers in place of the real IDs.
+
+1. **Marcel saves job 3.** The API [writes a deployment and a build job](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/deployment.ts#L14-L27) in PostgreSQL. That's where the commit, build settings and status live.
+2. **Marcel sends a message.** After the [transaction commits](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/deployment.controller.ts#L18-L24), the API [sends just the ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/deployment-queue.ts#L6-L15) to SQS. The message looks like `{"deploymentId":"3"}`.
+3. **AWS calls Start.** A [Lambda event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) polls SQS for messages. I configured it to pass [one message at a time](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L86-L90) to a function called Start. Start asks PostgreSQL whether job 3 can run.
+
+If both slots are busy, that check [returns without a claim](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L15-L28). Job 3 stays queued. Start has finished checking the ID, so it [returns successfully](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L55-L71) and AWS deletes the message.
+
+Try steps **1** through **5**. Each dot on the left represents a message. Each dot on the right represents a job waiting in PostgreSQL. Watch what happens at **3**.
+
+<BurstExample />
+
+For this example, all the messages arrive once, in order, and Start checks them all before either deployment finishes. [Standard SQS queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html) can deliver messages out of order or more than once.
+
+At **4**, the first deployment goes live. Marcel's [completion handler](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L24-L32) asks PostgreSQL for work that can now start. It finds job 3 and sends another message with the same ID. At **5**, Start gets that message and claims your job.
+
+The dashboard can still show **Queued** because it reads the deployment row. Deleting the SQS message leaves that row intact.
+
+## What stops 500 Fargate tasks from starting?
+
+Two settings in Marcel happen to have the value **2**. They measure different things.
+
+- [Two calls to Start](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L86-L90) can run at once for this queue. A new call can begin as soon as one returns.
+- [Two deployments](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L6-L13) can be active at once. Marcel counts every deployment in `preparing`, `building` or `publishing`.
+
+Say Start launches my blog at 10:00:00 and returns at 10:00:08. The blog is still compiling at 10:01. What stops the next call from launching a third build while the first two are still running?
+
+Start [asks ECS to run one container on Fargate](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L31-L41), [saves the task ID and returns](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L34-L49). The [Lambda concurrency limit](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html) only covers those eight seconds in this example. PostgreSQL keeps counting the blog until publication finishes, even after the container stops.
+
+### Two workers see one free slot
+
+Suppose my blog already occupies one slot. Your shop and Sam's portfolio both want the other one. If two workers count active deployments at the same time, both could read **1** and both could start a build.
+
+Marcel [takes a PostgreSQL advisory lock](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L15-L27) before it counts.
+
+```sql
+SELECT pg_advisory_xact_lock(
+  hashtext('marcel.build.slots')
+);
+```
+
+Your worker gets the lock first. It counts one active deployment, [marks your shop as preparing](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L29-L47) and commits. PostgreSQL [releases the lock](https://www.postgresql.org/docs/16/explicit-locking.html#ADVISORY-LOCKS). Sam's worker now counts two and leaves the portfolio queued.
+
+The lock lasts for that decision. Both builds can run at the same time.
+
+I tried a second experiment. I [ended preparation](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L73-L89) for one of the two jobs with a missing-source error. Then I called `reserveBuild` ten times concurrently for the last slot, including two calls for the same ID. Exactly one call got a claim. PostgreSQL showed **2 preparing, 497 queued and 1 failed**.
+
+<details>
+<summary>Why use a second lock on the job itself?</summary>
+
+The advisory lock protects a decision across the whole set of deployments. The [claim query](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L14-L35) also uses [`FOR UPDATE SKIP LOCKED`](https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE). If another transaction already holds the row it needs, the query skips that row.
+
+Imagine you and Sam lock two different jobs. Both row locks can succeed. Neither tells you that there's only one place left. That's why the shared count needs its own protection.
+
+</details>
+
+## How long does the last person wait?
+
+Let's give every deployment exactly two minutes, including preparation and publication. Assume all 500 requests arrive together, each belongs to a different owner and the next job starts as soon as a slot opens.
+
+At 10:00 the first two start. At 10:02 the next two start. That's 250 pairs at two minutes each. **The last pair finishes at 6:20 p.m.**
+
+What if I paid for more capacity? Try **10 slots**, then **50 slots**. Finally, keep those 50 slots and give all the jobs to **1 owner**.
+
+<CapacityExample />
+
+The last result comes from one more rule in [`reserveBuild`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L23-L26). Each owner can run one deployment at a time. Even with 49 empty slots, I can't start my second build until my first finishes.
+
+The numbers above are a calculation. The 50-slot example assumes AWS and the workers can keep all 50 busy. It also assumes I'm willing to pay for 50 builds running at once.
+
+## What if the first 100 jobs are mine?
+
+I wanted to see if your shop would sit idle while my projects built one by one. For this test I used a smaller queue with 102 jobs in a known order.
+
+- I submitted jobs 1 through 100.
+- You submitted job 101.
+- Sam submitted job 102.
+
+I started with two free slots and ran two versions of `waitingBuilds` against the same rows. This is the query Marcel runs when it needs to find work again.
+
+The [old query](https://github.com/karthiknadar1204/marcel/blob/c1690f3f00674e1d1b67f46ff57e456ed5f05733/server/src/repositories/orchestration.ts#L25-L33) picked the oldest two jobs, **1 and 2**. Both belonged to me. Once job 1 started, job 2 couldn't use the other slot. Your shop could have used it.
+
+The [current query](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L30-L48) picked **1 and 101**.
+
+<FairnessExample />
+
+The [change I made](https://github.com/karthiknadar1204/marcel/commit/cd83d119a8f28af79316d66086e42295fb03779a) was to pick the oldest eligible job *per owner* first. That gives me three candidates, 1, 101 and 102. Then I take the oldest two from that shorter list.
+
+Here's the SQL for the case where both slots are free. I've shortened the table names in the SQL Drizzle generates.
+
+```sql
+SELECT deployment_id
+FROM (
+  SELECT DISTINCT ON (p.user_id)
+    j.deployment_id, j.available_at
+  FROM build_jobs j
+  JOIN deployments d ON d.id = j.deployment_id
+  JOIN projects p ON p.id = d.project_id
+  WHERE j.status = 'queued'
+    AND d.status = 'queued'
+    AND j.available_at <= now()
+  ORDER BY p.user_id, j.available_at, j.deployment_id
+) AS oldest_per_owner
+ORDER BY available_at, deployment_id
+LIMIT 2;
+```
+
+The inner query uses PostgreSQL's [`DISTINCT ON`](https://www.postgresql.org/docs/16/sql-select.html#SQL-DISTINCT) to keep the first row for each owner. `available_at` tells us when the job can run. If two jobs have the same time, the deployment ID breaks the tie.
+
+When one slot is busy, the [full query](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L30-L48) excludes the busy owner and asks for one job. With 101 still active and 1 finished, the query picked **2**.
+
+<details>
+<summary>Try the 102 jobs in PostgreSQL</summary>
+
+Run this read-only query in a SQL editor. I used the job numbers as the arrival order. The first 100 belong to me, 101 belongs to you and 102 belongs to Sam.
+
+```sql
+WITH jobs AS (
+  SELECT n AS id, CASE
+    WHEN n <= 100 THEN 'me'
+    WHEN n = 101 THEN 'you'
+    ELSE 'sam'
+  END AS owner
+  FROM generate_series(1, 102) AS n
+),
+candidates AS (
+  SELECT DISTINCT ON (owner) id, owner
+  FROM jobs
+  ORDER BY owner, id
+)
+SELECT id, owner FROM candidates
+ORDER BY id LIMIT 2;
+```
+
+The result is **1 and 101**. Change `FROM candidates` on the second-to-last line to `FROM jobs` and run it again. You get **1 and 2**, the pair the old query chose.
+
+</details>
+
+### Can a newer job still get ahead of mine?
+
+Yes. This is where the distinction between **picking** a job and **reserving** it matters.
+
+Suppose PostgreSQL picks your job 101. Before Start sees the new message for 101, Sam's original message for 102 arrives. Start checks 102 by ID. If Sam is eligible and there's a free slot, 102 can take it.
+
+The query improved how Marcel fills free slots. It gives me no guarantee that the very first SQS deliveries will follow that order. That race is one reason I'd consider moving the reservation earlier.
+
+## Why send 500 messages if only two jobs can start?
+
+In our example, Start checked all 500 IDs before either deployment finished. Only two checks led to builds. Each of the other 498 jobs needs at least one more check to start.
+
+That's **998 calls to Start** for 500 builds if each waiting job succeeds on its next check. A different arrival order or a retry changes that count.
+
+I considered four ways to decide when a build can start. **A** is the one Marcel runs today. **B**, **C** and **D** are alternatives.
+
+<ArchitectureExample />
+
+### A. Keep PostgreSQL and SQS as they are
+
+The first message gets a build started without waiting for a timer. AWS handles polling and retries. Marcel can show the whole deployment history even after the messages disappear.
+
+For a handful of builds I like how little has to be running between requests. During a burst, every ID still goes through Start and competes for the same database lock. And an empty SQS queue tells me very little about the wait you're experiencing.
+
+### B. Leave the other 498 messages in SQS
+
+Why not have two workers? Each takes one message, launches a build and waits until the deployment ends before asking for another.
+
+That works. I'd have to change the lifetime of my workers. Marcel gives [Start three minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L68-L73). The [default build timeout is ten minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L21-L29). A worker waiting for the entire deployment could be a long-running process, or I could trigger the next receive when a slot opens.
+
+Now imagine the first two messages both belong to me. Worker one starts job 1. Worker two receives job 2. How does it ask SQS for the oldest job belonging to *someone else*?
+
+With a standard queue it can put job 2 aside and try again. If it receives my next 98 jobs, it has a lot of checking to do. I'd still need to track who's building.
+
+<details>
+<summary>Could SQS handle fairness for us?</summary>
+
+AWS offers [fair queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-fair-queues.html). I could send a workspace ID as `MessageGroupId` on a standard queue to help other owners get served during a burst. AWS can still deliver two messages from the same owner. I'd keep the one-build check.
+
+A [FIFO queue with one group per owner](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-understanding-logic.html) can hold back the next message in a group while one is in flight. With a batch size of one, that could help if I kept the first message until the whole deployment finished. Today Start returns soon after launching a task. Deleting that message would let the next one through while the first build was still running.
+
+</details>
+
+### C. Pick two jobs in PostgreSQL, then send two messages
+
+I'd add a small function called a **dispatcher**. Its job is to find eligible deployments and reserve the slots before contacting AWS.
+
+1. After saving work, the API asks the dispatcher to run. A completion or cancellation asks it to run again.
+2. The dispatcher takes the same lock, counts active deployments and unexpired reservations, and selects as many eligible jobs as there are free slots.
+3. It saves one reservation per selected job and commits. Only then does it send their IDs and reservation tokens to SQS.
+4. Start checks the token, changes the reservation to `preparing` and launches the build as it does today.
+
+If your shop is already building, the dispatcher sees one occupied slot in PostgreSQL. It can reserve one more. It doesn't need to list every Fargate task, and it still counts a deployment that's publishing after its container stopped.
+
+There are two costs. A reserved slot can sit idle while its message waits. And if 500 requests each invoke the dispatcher, I've moved 500 checks to another function. I'd group requests that arrive close together, or run the dispatcher on a short timer and accept the extra wait.
+
+### D. Let the dispatcher invoke Start directly
+
+Once I trust PostgreSQL to store the waiting jobs and the reservations, what do I still need that SQS queue for?
+
+I could call Start with the AWS Lambda API. I'd use [asynchronous invocation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async.html), so the dispatcher can return as soon as AWS accepts the request. Lambda queues the event internally. I get [Lambda's retry behavior](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html) and give up the separate SQS queue with its own visibility timeout and dead-letter queue settings.
+
+Both C and D have the same failure to handle. Suppose PostgreSQL commits a reservation for job 3. Then the dispatcher crashes. Who knows that job 3 hasn't started?
+
+<ReservationExample />
+
+I'd give each reservation a deadline and a unique token. A scheduled check could retry expired reservations even on a quiet afternoon when nobody clicks Deploy again. Start would accept a token only if it still matched the unexpired reservation, and would consume it in the same transaction that marks the deployment `preparing`.
+
+That extra check matters if AWS accepted the first call and I lost the response. A late call carrying the old token has to be harmless.
+
+If I wanted a durable record of each unsent request, I could also [write it in the reservation transaction](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) and have a separate process deliver it. That's another process to operate, and I'd still have to handle duplicate deliveries.
+
+## What if a worker crashes today?
+
+The dispatcher is a proposal. Here's how the current system handles three failures at different points in your deployment.
+
+### 1. The API saves your job and crashes before sending the message
+
+SQS has nothing to retry. Your job is already in PostgreSQL, so the next [completion check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L24-L32) can find it. If the system is otherwise quiet, [EventBridge runs recovery every ten minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L119). The [recovery function](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L128-L139) looks for waiting jobs and sends fresh messages for the free slots.
+
+If you click just after a recovery run, you could be waiting almost ten minutes for that next check, even though both slots are free.
+
+### 2. Start receives your message and crashes
+
+When Lambda receives a message, SQS [temporarily hides it](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html). Marcel sets that **visibility timeout** to [1,080 seconds, or 18 minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L32-L36). If Start fails and the message hasn't been deleted, it can become visible again.
+
+I set `maxReceiveCount` to five. After repeated unsuccessful deliveries, SQS moves that message to a [dead-letter queue](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html) called `Failures` so I can inspect it. That count belongs to one message. Recovery can send a fresh message for the same deployment ID.
+
+What if Start had already claimed the job? During source preparation Marcel gives the worker a [60-second lease](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L7-L32). The worker normally [renews it every 20 seconds](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/lease.ts#L4-L18). When renewals stop, [another worker can reclaim the expired job](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L15-L23). The old worker's token [can no longer update it](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L57-L68).
+
+The lease and the visibility timeout answer different questions. The lease tells Marcel who can write the result. The visibility timeout tells SQS when it can offer the message again. A lease expiring doesn't start a worker by itself.
+
+### 3. The container finishes and Marcel misses the event
+
+In the usual case, [EventBridge sends the stopped task ID to Publish](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L117). If the event goes missing, PostgreSQL still has the [task ID that Start recorded](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-execution.ts#L48-L52).
+
+Recovery [checks for interrupted work](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L50-L58). For a known task, it [asks ECS what happened](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L88-L113). If the task is still building within its deadline, Marcel leaves it running. If it has stopped, Marcel can check the exit code and continue.
+
+<details>
+<summary>What if Start crashes before saving the task ID?</summary>
+
+The request may have reached ECS even if Start never received the answer. Marcel [includes a client token in the launch request](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L31-L45) built from the deployment ID and attempt number.
+
+[ECS uses that token](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ECS_Idempotency.html) to recognize a retry with the same parameters within its idempotency window. If a retry changes parameters and ECS reports a conflict with one resource ID, Marcel uses that ID. A new attempt can have a different token, so counting active database rows alone can't tell me the exact number of containers AWS is billing for.
+
+</details>
+
+## Would I keep SQS?
+
+For Marcel today, yes. The database test showed me that I could enforce the two-slot limit. It didn't measure how much time or money the extra Lambda calls cost.
+
+If users were waiting, I'd measure two intervals for each deployment.
+
+- **Time waiting for capacity.** If both slots are busy for eight hours, replacing SQS won't make those builds finish sooner.
+- **Time waiting with capacity available.** If your job is eligible and a slot is free, how long until Start claims it? A long delay here would make me investigate message delivery and scheduling.
+
+I'd also count how often Start checks a queued job and comes back without a slot. If that happens hundreds of times per burst, I'd try **D** with the same 500 jobs and compare those numbers. If I needed separate control over delivery retries, I'd try **C**.
+
+The first thing I'd change in the dashboard is what I tell you at 10 a.m. Instead of just **Queued**, I could show **Both build slots are busy** or **Your workspace already has a build running**. And if neither is true, I'd want to know how long that slot has been sitting empty.
