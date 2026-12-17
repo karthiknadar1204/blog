@@ -19,6 +19,36 @@ article .prose {
   font-size: 1.45em;
 }
 
+.prose h2 small {
+  display: block;
+  margin-bottom: 0.55rem;
+  color: var(--muted);
+  font: 450 0.8125rem/1.5 var(--font-geist-mono), monospace;
+  letter-spacing: normal;
+}
+
+.prose details {
+  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  font-size: 0.95em;
+}
+
+.prose summary {
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.prose summary::marker {
+  color: var(--muted);
+}
+
+.prose details > * + * {
+  margin-block: 1em 0;
+}
+
 .prose h3 {
   font-size: 1.18em;
 }

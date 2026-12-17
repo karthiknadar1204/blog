@@ -1,38 +1,75 @@
 ---
 title: What happens when you click Deploy?
 date: 2026-12-17
-description: The first preview of this blog failed. The next took 99.51 seconds. Follow one Next.js commit through Marcel, from the Deploy button to the first successful HTTP request.
+description: Why closing my laptop used to interrupt a deployment, how I moved the work to AWS, and where the 99.51 seconds went when I deployed this Next.js blog.
 ---
 
-The first preview of this blog failed after 79 seconds. I changed one line in `next.config.ts` and tried again.
+I had a build running on AWS and I still needed to keep my laptop open.
 
-On the second attempt, Marcel logged “Build succeeded” 88 seconds in. Another 11 seconds passed before I got a working link.
+I was building [Marcel](https://github.com/karthiknadar1204/marcel/tree/da8d138110e920746dd6d59cfe16ae4c703c287c), a deployment platform. The feature I wanted was familiar from [Vercel](https://vercel.com/docs/deployments/generated-urls). Pick a version of a project on GitHub, click **Deploy**, and get a link I could send to a friend. That link, called a *preview*, should keep working even after I changed the live site.
 
-What was left to do?
+In an early version, AWS could finish compiling the project while my laptop was asleep. But a program on my laptop was [asking AWS every four seconds](https://github.com/karthiknadar1204/marcel/blob/a5ad788d0faf98051c349328baff439f45be9f96/server/src/fargate.ts#L39-L64) whether the build had finished. Without that program, who would notice the result? Who would put the files online?
 
-I built [Marcel](https://github.com/karthiknadar1204/marcel/tree/da8d138110e920746dd6d59cfe16ae4c703c287c) to understand how a deployment platform turns a Git commit into a website. One useful way to see how it works is to follow the commit that fixed this blog.
+The build might need a machine for two minutes. I wanted the link to work for months. That difference shaped the design of Marcel. A temporary machine builds the project and saves the result. Once that machine shuts down, Marcel publishes the saved files so a separate program can serve them to visitors.
 
-I ran the previews from the command line. The [CLI](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/cli-deployment.ts#L59-L76) and the [dashboard](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L31-L50) use the same function to queue a build. We'll follow the dashboard path and pick up the timings where the two paths meet.
+## One deployment of this blog
 
-## Which commit gets deployed?
+The first preview of this blog failed after 79 seconds. I changed one line and tried again. The next preview took **99.51 seconds**.
 
-Imagine you open the dashboard and select [`ea306d3`](https://github.com/karthiknadar1204/blog/commit/ea306d374f3609f3370e0c089a60e4710be47d22), the commit with my one-line change. You leave the target on **Preview** and click **Deploy**. A few seconds later, someone pushes another change to `main`. Which version will you get?
+I deployed [commit `ea306d3`](https://github.com/karthiknadar1204/blog/commit/ea306d374f3609f3370e0c089a60e4710be47d22) from the command line. The [CLI](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/cli-deployment.ts#L59-L76) and [dashboard](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L31-L50) each validate the request, then call the same function, `enqueueProjectBuild`. From there, the [deployment process](#architecture) is the same.
 
-The [dashboard](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/deployments/deploy-project.tsx#L20-L38) sends the full commit identifier, or SHA. It also sends the environment, the project settings timestamp and a unique request ID. Next.js checks your workspace session on the server. It then calls `POST /api/projects/:id/deployments` on Marcel's backend, which uses a web framework called Hono.
+<figure className="stage-times">
+  <a href="#queued"><span>Queued</span><span style={{width: "2.21%"}}></span><span>2.20 s</span></a>
+  <a href="#preparing"><span>Preparing</span><span style={{width: "3.02%"}}></span><span>3.01 s</span></a>
+  <a href="#building"><span>Building</span><span style={{width: "83.34%"}}></span><span>82.93 s</span></a>
+  <a href="#publishing"><span>Publishing</span><span style={{width: "11.43%"}}></span><span>11.37 s</span></a>
+  <figcaption>Time in each stage of one successful preview. Select a stage to jump to it.</figcaption>
+</figure>
 
-The API [checks that you own the project](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L17-L21). If the selected commit or the saved settings changed while the page was open, Marcel asks you to review them. Once it accepts the request, the deployment keeps its own copy of the commit SHA. Later pushes won't change the files this build downloads.
+At 88.14 seconds, Marcel recorded “Build succeeded.” Why did I still have to wait another 11 seconds to get a link?
 
-The request ID answers a different question. Suppose the API saves the deployment and the connection drops before your browser gets a response. When you retry from the same form, the browser reuses that ID. Marcel can [return the existing deployment](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L35-L43) and leave the original build running. A fresh request lets you deploy the same commit again.
+<details>
+<summary>How I measured this run</summary>
 
-## When can you close the tab?
+I used the earliest [recorded event](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/deployment.ts#L67-L73) for each status in the first successful preview. Subtracting consecutive timestamps gives the chart above. The clock starts at `queued`, after the request reaches Marcel, and ends at `ready`. The times describe this run. A second preview of the same commit took 89.79 seconds.
 
-Marcel uses a database library called Drizzle to [write three records](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/deployment.ts#L14-L28) in one PostgreSQL transaction on Neon. Either all three writes succeed or none of them take effect.
+The code links point to [Marcel at `da8d138`](https://github.com/karthiknadar1204/marcel/tree/da8d138110e920746dd6d59cfe16ae4c703c287c) unless I'm showing an earlier design. I [refined the scheduling query](https://github.com/karthiknadar1204/marcel/commit/cd83d119a8f28af79316d66086e42295fb03779a) after measuring this preview.
 
-- A **deployment** records what you asked for, including the repository, commit, project directory, build commands and environment.
-- A **build job** holds the work a background process can claim. It starts with a snapshot of the encrypted variables that apply to this preview.
-- A **deployment event** records the first status, `queued`. Later events form the history you see on the deployment page.
+</details>
 
-Here's the end of the [request handler](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/deployment.controller.ts#L18-L24).
+<h2 id="queued"><small>0.00 s · Queued</small>What survives the click?</h2>
+
+If you handed me the repository, I could download it, install the dependencies and run `bun run build`. It would be tempting to put those commands inside the code that handles the button click.
+
+Now imagine your Wi-Fi drops halfway through. You click again. Did the first build start? Are you about to pay for two builds? And if someone pushed a change in the meantime, which version would you get?
+
+I wanted the answer to each question to survive a broken connection. So Marcel starts by saving a decision about what to build.
+
+The [Deploy button](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/deployments/deploy-project.tsx#L20-L38) sends the selected commit, the target environment, the timestamp of the project settings you reviewed, and a new request ID. The default target is **Preview**. Next.js checks your session, then calls Marcel's backend, a Hono application running on Bun.
+
+The backend [checks ownership](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L17-L21) and compares your selection with the saved project. Two identifiers matter here.
+
+- **The commit ID** fixes the source code. The branch `main` can move while the build waits. The commit `ea306d3` still names the same files.
+- **The request ID** identifies this particular click. If the response gets lost, retrying from the same form [returns the existing deployment](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L35-L49). A fresh request lets you deliberately rebuild the same commit.
+
+I already used Neon to host Marcel's PostgreSQL database. The API uses Drizzle, a database library, to [save three records together](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/deployment.ts#L14-L28).
+
+| Record | Question it answers |
+| --- | --- |
+| Deployment | Which commit, directory, build commands and environment did you choose? |
+| Build job | Which worker can act on this request, and which variables should it use? |
+| Deployment event | What happened, and when? The first entry says `queued`. |
+
+A database transaction makes these writes succeed or fail together. If saving the job fails, none of the three records appear. Otherwise the dashboard could show a deployment that no background process could ever pick up.
+
+The job gets a copy of the encrypted variables selected for this environment. If I edit a variable while the deployment waits, the build still gets the value I chose when I clicked.
+
+Once the API returns the deployment ID, you can close the tab. Marcel has what it needs to build that version of the project.
+
+<details>
+<summary>See where the API returns the deployment ID</summary>
+
+The [handler for `POST /api/projects/:id/deployments`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/deployment.controller.ts#L18-L24) ends here.
 
 ```ts
 const result = await queueDeployment(
@@ -40,18 +77,231 @@ const result = await queueDeployment(
   c.req.param('id'),
   input.data
 );
-await notifyBuild(result.deployment.id);
+await notifyBuild(
+  result.deployment.id
+);
 return c.json(
   result.deployment,
   result.created ? 201 : 200
 );
 ```
 
-PostgreSQL saves the work first. Then `notifyBuild` sends a message to Amazon Simple Queue Service (SQS). The API returns `201` for a new deployment or `200` for a matching retry. The [dashboard opens the deployment page](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/actions/deployments.ts#L9-L20) using the ID in that response.
+`queueDeployment` commits the transaction. `notifyBuild` asks a worker to start. The API returns HTTP `201` for a new deployment or `200` for a matching retry. The [dashboard opens the details page](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/actions/deployments.ts#L9-L20) using the returned ID.
 
-At this point you can close the tab. Everything below happens on Marcel's servers and in AWS.
+</details>
+
+### Why keep a queue if the work is already in PostgreSQL?
+
+A *worker* is a program that picks up jobs in the background. My [first worker](https://github.com/karthiknadar1204/marcel/blob/f9791ec420c5c6468c0ce6e4e36bc96fa753bde5/server/src/worker.ts#L5-L55) was a Bun program that checked the database for jobs every two seconds when idle. It was easy to run locally. It also meant I had to keep a process running just to find out whether anyone had clicked Deploy.
+
+I wanted AWS to start that work on demand. Marcel now sends a short message to **Amazon SQS**, a managed queue. [The whole message](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/deployment-queue.ts#L6-L15) contains one value, the deployment ID.
+
+**AWS Lambda** runs a function when an event arrives. I connected SQS to a function I called **Start**. AWS [polls the queue](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) and calls Start with [one message](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L86-L90). Start looks up the ID in PostgreSQL to see whether the deployment can run.
+
+That split has a cost. Saving a row and sending a message are two separate operations. If the database saves the job and the message never arrives, the job can sit there. A [recovery function](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L128-L139) runs [every ten minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L119) and checks for work that still needs attention.
+
+### Two free slots, three requests
+
+I set a small limit for Marcel while developing it. Up to two deployments can be active across the platform, with one per workspace owner. Preparing, building and publishing all occupy a slot.
+
+Imagine I submit two previews of the blog and you submit one of your app. Suppose Start sees them in that order.
+
+1. My first preview takes one slot.
+2. My second preview stays queued. I already have a deployment running.
+3. Your app takes the free slot. You don't have to wait for my second preview.
+
+Now comes a detail that surprised me. **SQS can be empty while the dashboard still shows a queued job.** Start handled the second message successfully by checking it and leaving the job in PostgreSQL. AWS can delete that message.
+
+When my first preview finishes, Marcel [finds the oldest eligible job for each available owner](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L30-L48) and [sends fresh messages](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L24-L32) for the free slots. My second preview gets another chance.
+
+<details>
+<summary>What if two workers try to take the last slot?</summary>
+
+Both workers could see one free slot and both decide to take it. To prevent that, [`reserveBuild`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L6-L28) takes a [PostgreSQL advisory lock](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS) before this check.
+
+```ts
+const active = await activeOwners(tx);
+if (active.length >= slots || active.includes(candidate.owner))
+  return null;
+return claimBuildJob('queued', { tx, id });
+```
+
+Only one worker at a time can make that decision. The first marks its deployment `preparing` and commits. The second sees the updated count. The lock ends with the transaction, so neither worker has to hold a database connection for the entire build.
+
+</details>
+
+<h2 id="preparing"><small>2.20 s · Preparing</small>How does the builder get the right files?</h2>
+
+The blog now has a slot. Start asks GitHub for [an archive of the exact commit](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/prepare-build.ts#L19-L30). For a private repository, Marcel gets a token from the project's GitHub App installation. It can download the source without giving the project's build scripts that token.
+
+As it unpacks the archive, Start [checks the commit recorded inside](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/source-files.ts#L59-L87). If the files belong to a different revision, the deployment stops here.
+
+There's a practical problem now. The files are on Start's temporary disk. I want to run the project's scripts on a different machine. How does that machine get them?
+
+On a laptop, I could download the code and run the build in the same folder. To transfer files between machines, Marcel uses **Amazon S3**, a service for storing and retrieving files. At the start of the next stage, the worker uploads a compressed copy of the source and a file called `build.json`. That file tells the builder which directory to enter, which commands to run and which variables to use.
+
+<details>
+<summary>What if Start crashes while it downloads the source?</summary>
+
+A permanent claim would leave the deployment stuck. Instead the worker gets a [60-second lease](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L7-L34), a time limit on its right to update this job. While preparing the source, it [renews the lease](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/lease.ts#L4-L17) roughly every 20 seconds.
+
+If the process dies, renewals stop. Once the lease expires, a recovery run can arrange another attempt. Each claim has a unique token, so an old worker that resumes late [can't overwrite the new worker's result](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L57-L63).
+
+The lock in the previous section lasts for one database decision. The lease covers work that happens after that transaction ends.
+
+</details>
+
+<h2 id="building"><small>5.21 s · Building</small>Whose code is about to run?</h2>
+
+For this blog the commands are `bun install` and `bun run build`. The second one runs `next build`. But anyone who controls a repository can change what its build script does. It could read files, consume all the available memory or run forever.
+
+Running those commands on the API server would put the process that handles sign-ins and other people's deployments at risk. I wanted a fresh environment for each build, with its own disk space and limits on CPU, memory and time. I also wanted to release those resources when the build finished.
+
+### What I set up once
+
+I built a [Docker image](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/Dockerfile) containing Node.js, Bun and Marcel's build program. An image is a reusable package of files and tools. A container is a running copy. The same image can build this blog today and a different project tomorrow.
+
+Marcel [pushes that image](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/scripts/push-builder.ts#L11-L31) to **Amazon ECR**, a registry for container images. I do that when the builder changes. Editing a paragraph in this blog doesn't require rebuilding the tools.
+
+I used [CloudFormation](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L9-L45) to describe the shared AWS resources in a file. Those include the registry, a private S3 bucket and the network where builds run. A [task definition](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L111-L140) specifies which image to run and how to run it.
+
+### What happens for each deployment
+
+Start [packages the source](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/build-input.ts#L18-L36) and uploads it to S3. Then it calls [`RunTask`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L24-L45) on **Amazon ECS**, the service that starts and tracks containers. A *task* here means one run of the builder. **Fargate** provides the compute for that run. This lets me [run a container to completion](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/standalone-tasks.html) without keeping a server available between builds.
 
 <figure className="pipeline">
+  <div className="build-map" role="img" aria-label="Each build combines a reusable Docker image stored in ECR with the selected source archive stored in S3. The Fargate task installs dependencies, builds Next.js and uploads a ZIP to S3.">
+    <strong>Amazon ECR<small>Builder image</small></strong>
+    <strong>Amazon S3<small>Source and settings</small></strong>
+    <span>Tools</span>
+    <span>One commit</span>
+    <strong className="task">One Fargate task<small>Install dependencies, build Next.js and package the server</small></strong>
+    <span>Upload</span>
+    <strong>Amazon S3<small>24.9 MB ZIP</small></strong>
+  </div>
+  <figcaption>Two inputs change at different speeds. I can update the blog many times before I need a new builder image.</figcaption>
+</figure>
+
+The tradeoff is startup time. AWS needs to allocate resources and start the container before it runs the first command. The 82.93 seconds in **Building** include that wait, file transfers, installing dependencies, compiling the site and packaging it.
+
+Why doesn't Start just wait for the result? I gave [Start three minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L50-L73) to finish. A build gets [ten minutes by default](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L24-L33). Even a perfectly healthy build could outlast the function that launched it.
+
+Once ECS accepts the task, Start [saves its identifier](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L42-L49) and returns. The container keeps running. This is why Marcel counts active deployments in PostgreSQL. Even if AWS ran only one copy of Start at a time, it could launch several containers in succession before the first finished.
+
+<details>
+<summary>What access does a build get?</summary>
+
+Here's part of Marcel's [task definition](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L123-L134).
+
+```yaml
+User: '1000:1000'
+ReadonlyRootFilesystem: true
+MountPoints:
+  - { SourceVolume: scratch, ContainerPath: /work, ReadOnly: false }
+```
+
+The builder runs as a non-root user. The container's base filesystem is read-only. The project can write dependencies and output under `/work`.
+
+For the source and result, Start creates [two signed S3 URLs](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L17-L22). One lets the builder download this attempt's input. The other lets it upload the result to one specific location. Each link [expires](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html). The builder can move those files without credentials for the whole bucket.
+
+The project's own variables are different. Start [decrypts the values](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/build-input.ts#L10-L25) before packaging them in `build.json`. The [build command gets those values](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L125-L145). A script can read any secret you make available to that build. That's one reason to keep production credentials out of previews.
+
+</details>
+
+### Why the first preview failed after compilation
+
+On [my first attempt](https://github.com/karthiknadar1204/blog/commit/fe057cacad9773afd23d910b35721f72e720d5f9), Next.js finished its build. Marcel then reported that the output directory was missing, empty, too large or contained unsupported files. Four explanations in one error message.
+
+Why was Marcel inspecting the files at all?
+
+Once the container stops, its working directory goes away. The blog needs everything required to run on another machine. Marcel's [packaging code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L83-L99) finds the Next.js server in `.next/standalone`, adds the static assets and Marcel's server adapter, then collects those files into a ZIP. That portable result is the *build artifact*.
+
+I [changed how Next.js bundles Shiki](https://github.com/karthiknadar1204/blog/commit/ea306d374f3609f3370e0c089a60e4710be47d22), the library that colors these code samples.
+
+```diff
+-  serverExternalPackages: ["@shikijs/rehype"],
++  transpilePackages: ["shiki"],
+```
+
+The next preview produced the 24.9 MB ZIP in the diagram. To understand why, I rebuilt both commits locally while writing this article and ran [Marcel's file check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L56-L81) against each output.
+
+The first build contained a symbolic link for the Shiki plugin. A link points to a file somewhere else. The destination might be missing on the machine that unpacks the ZIP. Marcel checks the link itself with `lstat` and rejects it because it isn't a regular file. With the one-line change, the link disappeared and the same check passed.
+
+I'd change that [error message](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L14-L22) to include the rejected path and the reason. “Unsupported symbolic link” would have told me where to look.
+
+### How the dashboard follows a build
+
+When Start returns, the build can still have more than a minute left. How does a log line like `Starting build · bun run build` reach a tab you just reopened?
+
+<figure className="pipeline">
+  <div className="log-map" role="img" aria-label="The Fargate builder sends output to CloudWatch Logs, which triggers Logs Lambda. The function writes events to PostgreSQL. Hono reads events in sequence and streams them to the browser.">
+    <strong>Fargate</strong>
+    <span className="across">output</span>
+    <strong>CloudWatch Logs</strong>
+    <span className="down right">Subscription</span>
+    <strong>PostgreSQL</strong>
+    <span className="across reverse">writes</span>
+    <strong>Logs Lambda</strong>
+    <span className="down">Events</span>
+    <strong>Hono API</strong>
+    <span className="across">stream</span>
+    <strong>Browser</strong>
+  </div>
+  <figcaption>Build output takes a separate path back to the deployment page.</figcaption>
+</figure>
+
+The container writes to its console. CloudWatch Logs collects that output. A [subscription](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L99-L105) calls Marcel's Logs function, which [records new output](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-execution.ts#L79-L88) in the same history as the status changes.
+
+The browser opens a [server-sent events connection](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/deployments/build-progress.tsx#L17-L37), so Hono can send updates over one HTTP connection. Each saved event has a number. If your connection breaks after event 42, the browser can reconnect and [ask for everything after 42](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/deployment-stream.controller.ts#L9-L36).
+
+Keeping that history means writing some log data twice, once in CloudWatch and again in PostgreSQL. In return, Marcel can show you the build after the container has disappeared, using the same permissions as the deployment page.
+
+<h2 id="publishing"><small>88.14 s · Publishing</small>Who notices that the build finished?</h2>
+
+This is the part my laptop used to handle. In the [cloud version](https://github.com/karthiknadar1204/marcel/commit/4e8f4a9a53450b95acd57a2c3a343db6103db18d), ECS [reports a change in the task's state](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_task_events.html). A rule in **EventBridge**, the AWS service that routes events, matches `STOPPED` and [sends the task ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L117) to a Lambda function called **Publish**.
+
+Both previews reached `STOPPED`. One failed and the other succeeded. Publish uses the task ID that Start saved to find the deployment, then [asks ECS how the container exited](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L88-L125).
+
+Marcel maps [exit code 13](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L147-L174) to the output error I saw on my first preview. On the second run, the builder exited successfully. Publish [checked the uploaded ZIP](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L24-L35), copied it to the final location for that attempt and saved its checksum, a value calculated from the file's contents.
+
+That's the moment Marcel recorded “Build succeeded.” We had a file. We still needed a program to answer a web request.
+
+### Why a Next.js preview needs a server
+
+My [first preview server](https://github.com/karthiknadar1204/marcel/blob/3aaf1c92985932115ff79094100adddd8952b768/server/src/preview.ts#L32-L63) could look up a hostname and return a file from S3. That worked for static pages.
+
+This blog has an [RSS feed](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26). When a reader asks for `/rss.xml`, a Next.js handler reads the posts and builds links. If I haven't set `SITE_URL`, the handler uses the hostname from that request. Something has to run that JavaScript.
+
+I could have kept a container running for each preview. But I wanted to be able to open last week's preview without keeping last week's server running between visits. Instead, Marcel [publishes the ZIP as a numbered version](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L60) of a Lambda function belonging to the project. AWS runs the site's code when a request arrives.
+
+There are several uses of Lambda here. **Start** and **Publish** run Marcel's deployment code. The **site function** runs your application. A request for a page never calls Start or launches another build.
+
+### The first visitor is Marcel
+
+Publish checks that the new version's checksum matches the ZIP, then [gives it a name](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58).
+
+```ts
+const alias = 'deploy-' + deploymentId;
+const host = await routeVersion(
+  projectId, alias, version
+);
+```
+
+That name is an [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html). Think of a project with versions 7 and 8. Its production alias might still point to version 7 while the new preview alias points to version 8. Each can have [its own HTTPS URL](https://docs.aws.amazon.com/lambda/latest/dg/urls-configuration.html).
+
+Marcel opens the new preview URL before showing it to you. Here's what happens on that first request.
+
+1. AWS invokes the site function for the version behind the alias.
+2. In a fresh environment, [Marcel's adapter](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L8-L29) starts the packaged Next.js server and waits for it to accept connections.
+3. The adapter [forwards the request](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L32-L53) to Next.js and streams the response back.
+
+This extra startup work is one cost of serving previews on demand. The [preview check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46) has a deliberately narrow goal. Can the home page return a successful response containing some HTML? It catches a server that can't start. A broken RSS feed could still pass.
+
+<h2 id="ready"><small>99.51 s · Ready</small>What stays running?</h2>
+
+Marcel [saves the preview hostname and version](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69) and records `ready`. The extra 11.37 seconds went into publishing the server, setting up its address and checking the first response. Now that publishing has finished, the deployment also releases its slot for the next build.
+
+<figure className="pipeline" id="architecture">
   <div className="pipeline-map" role="img" aria-label="Hono saves the deployment in PostgreSQL and sends its ID through SQS. Start Lambda claims the job in PostgreSQL and asks ECS to run a Fargate build. The build uploads a ZIP to S3. EventBridge tells Publish Lambda that the task stopped. The publisher checks the ZIP in S3 and verifies that the preview URL serves the new Next.js site.">
     <strong>Hono API</strong>
     <span className="across">saves</span>
@@ -71,140 +321,17 @@ At this point you can close the tab. Everything below happens on Marcel's server
     <span className="across">routes to</span>
     <strong>Next.js on Lambda</strong>
   </div>
-  <figcaption>The build runs on Fargate. A separate Lambda function serves the finished site.</figcaption>
+  <figcaption>Follow the left column to deploy. Once the preview is ready, a visitor uses just the bottom row.</figcaption>
 </figure>
 
-## Who decides when a build can start?
+I can close my laptop. The build task has stopped, the upload is complete and the preview has its own address. When you open the link tomorrow, AWS can run the published version again. GitHub could have a dozen newer commits by then.
 
-The entire [SQS message body](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/deployment-queue.ts#L6-L15) is a JSON object with one field, `deploymentId`. No source files or environment variables travel through the queue.
-
-Marcel connects the queue to an AWS Lambda function called **Start**. [Lambda polls SQS](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) and invokes Start with [one message per call](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L86-L90). Start uses the ID to look up the deployment in PostgreSQL.
-
-Marcel allows up to two active deployments across the platform, with a limit of one per workspace owner. A deployment counts as active while it's preparing, building or publishing. These lines decide whether a worker can claim a queued job in [`reserveBuild`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L6-L28).
-
-```ts
-const active = await activeOwners(tx);
-if (active.length >= slots || active.includes(candidate.owner))
-  return null;
-return claimBuildJob('queued', { tx, id });
-```
-
-Suppose two workers see one free slot at the same instant. Both could decide to take it. To prevent that, each worker first takes the same [PostgreSQL advisory lock](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS). One worker checks capacity and marks its job `preparing`. When that transaction ends, the other worker can check the updated count. The lock lasts only for that decision.
-
-**SQS can be empty while the dashboard still shows queued deployments.** If your workspace is busy, Start can return successfully without claiming your new job. Lambda removes the message. The job stays in PostgreSQL.
-
-When a deployment finishes, Marcel [looks for the oldest eligible job per owner](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L30-L48) and [sends fresh messages](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L24-L32) for the available slots. A [recovery check every ten minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L119) also covers the gap where the database commit succeeded but the SQS send failed.
-
-## Where does the code run?
-
-Start claims the job with a [60-second lease](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L7-L34), a temporary right to work on that job. It [renews the lease](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/lease.ts#L4-L17) while it prepares the source. If Start crashes, the lease expires and [another worker can retry](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L128-L139).
-
-Start [downloads the GitHub archive by commit SHA](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/prepare-build.ts#L19-L30). It [checks the commit recorded in the archive](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/source-files.ts#L59-L87) as it unpacks the files. That is how we still get `ea306d3` even if `main` has moved.
-
-The worker bundles the source, build instructions and environment variables into [a compressed archive](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/build-input.ts#L18-L36). It uploads the archive to Amazon S3, AWS's file storage service. The builder gets [two temporary links](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L17-L22), one to download its input and one to upload its output. Each [signed URL](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html) grants access to one operation on one object for a limited time.
-
-The project can run its own scripts during installation. I wanted those scripts to run in a fresh container for each build, away from the API server.
-
-Marcel keeps the build tools in a Docker image in Amazon's container registry (ECR). Start [asks Amazon Elastic Container Service](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L24-L45) (ECS) to run one copy of that image. [AWS Fargate](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/standalone-tasks.html) provides the CPU and memory until the container exits.
-
-The [task definition](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/build.yaml#L111-L140) limits where the project's scripts can write.
-
-```yaml
-User: '1000:1000'
-ReadonlyRootFilesystem: true
-MountPoints:
-  - { SourceVolume: scratch, ContainerPath: /work, ReadOnly: false }
-```
-
-The builder runs as an unprivileged user with a writable directory at `/work`. For this blog, it runs `bun install` and `bun run build`. The second command runs `next build`.
-
-Once Start has [saved the ECS task identifier](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L42-L49), it can return. The container keeps running. Even if Start handled one message at a time, it could launch several builds before the first one finished. That's why Marcel counts active deployments in PostgreSQL.
-
-### Why the first preview failed
-
-A successful `next build` leaves files on disk. Marcel still has to turn those files into something it can run elsewhere.
-
-For this blog, the [packaging step](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L83-L99) looks for a server in `.next/standalone`, copies the static assets alongside it, adds Marcel's runtime code and creates a ZIP. The builder uploads the ZIP to S3. That ZIP is the *build artifact*.
-
-On [the first attempt](https://github.com/karthiknadar1204/blog/commit/fe057cacad9773afd23d910b35721f72e720d5f9), Marcel reported an output error. The builder uses [a different exit code for packaging failures](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L140-L174) than it does for a failed build command. That narrowed the problem to the files we were trying to ship.
-
-I changed [how Next.js bundles Shiki](https://github.com/karthiknadar1204/blog/commit/ea306d374f3609f3370e0c089a60e4710be47d22), the library that colors the code samples you're reading.
-
-```diff
--  serverExternalPackages: ["@shikijs/rehype"],
-+  transpilePackages: ["shiki"],
-```
-
-The next preview produced a 24.9 MB ZIP. Marcel's [error message](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L14-L22) for the first run listed four possible causes. Which one was it?
-
-While writing this, I rebuilt both commits locally and ran Marcel's [file check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L56-L81) on each output. The first contained a symbolic link for the Shiki plugin. A symbolic link points to another path, which might be missing when the ZIP opens on another machine.
-
-Marcel calls `lstat`, which inspects the link itself. The check for a regular file failed. With the one-line change, the link disappeared and the same check passed. That reproduced the packaging error locally, down to the check that failed.
-
-## How do the logs reach your browser?
-
-The container writes lines like `Starting build · bun run build` to its console. AWS sends them to CloudWatch Logs. A [subscription](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L99-L104) invokes Marcel's Logs function, which [saves new output as deployment events](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-execution.ts#L79-L88).
-
-<figure className="pipeline">
-  <div className="log-map" role="img" aria-label="The Fargate builder sends output to CloudWatch Logs, which triggers Logs Lambda. The function writes events to PostgreSQL. Hono reads events in sequence and streams them to the browser.">
-    <strong>Fargate</strong>
-    <span className="across">output</span>
-    <strong>CloudWatch Logs</strong>
-    <span className="down right">Subscription</span>
-    <strong>PostgreSQL</strong>
-    <span className="across reverse">writes</span>
-    <strong>Logs Lambda</strong>
-    <span className="down">Events</span>
-    <strong>Hono API</strong>
-    <span className="across">stream</span>
-    <strong>Browser</strong>
-  </div>
-  <figcaption>Build output takes a separate path back to the deployment page.</figcaption>
-</figure>
-
-The browser opens a [server-sent events connection](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/deployments/build-progress.tsx#L17-L37). This lets Hono send updates over one open HTTP connection. Each event has a sequence number.
-
-Say your connection drops after event 42. When the browser reconnects with `Last-Event-ID: 42`, [Hono reads the events after 42](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/deployment-stream.controller.ts#L9-L36) and continues streaming. If you open the page in a new tab, the server can replay the history from the beginning. PostgreSQL keeps the history even after the container exits.
-
-## The last eleven seconds
-
-When the container stops, ECS emits a [task state change](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_task_events.html). An EventBridge rule forwards the task identifier to Marcel's **Publish** function.
-
-`STOPPED` tells us the container exited. Both of my previews reached that point. To tell them apart, [Publish checks the exit code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L88-L125). On success, it [checks the upload and copies it](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/build-storage.ts#L24-L35) to a location specific to this deployment and attempt. Marcel records the ZIP's size and checksum, then switches to `publishing`.
-
-I timed each stage using the first [deployment event](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/deployment.ts#L67-L73) for each status. The first `building` event arrived at 5.21 seconds and the first `publishing` event at 88.14 seconds. The difference gives us 82.93 seconds in `building`.
-
-<figure className="stage-times">
-  <div><span>Queued</span><span style={{width: "2.21%"}}></span><span>2.20 s</span></div>
-  <div><span>Preparing</span><span style={{width: "3.02%"}}></span><span>3.01 s</span></div>
-  <div><span>Building</span><span style={{width: "83.34%"}}></span><span>82.93 s</span></div>
-  <div><span>Publishing</span><span style={{width: "11.43%"}}></span><span>11.37 s</span></div>
-  <figcaption>99.51 seconds from queued to ready for the first preview of <code>ea306d3</code>. Building includes task startup and artifact transfer.</figcaption>
-</figure>
-
-With the build container gone, what answers the first request for the blog?
-
-Marcel [publishes the ZIP as a numbered version](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L60) of the project's own Lambda function. This function runs the Next.js server when someone visits. Marcel checks the version's checksum against the ZIP it saved, then creates an alias, a name that points to that version. AWS lets us attach [an HTTPS URL to the alias](https://docs.aws.amazon.com/lambda/latest/dg/urls-configuration.html).
-
-Here are the lines in [the publisher](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L63) that finally gave me a link.
-
-```ts
-const alias = 'deploy-' + deploymentId;
-const host = await routeVersion(projectId, alias, version);
-```
-
-Before marking the preview ready, Marcel makes an [HTTPS request to that URL](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46). For Next.js, the request must succeed and return a nonempty HTML page. A broken home page can still fail a deployment even after the ZIP has passed every check.
-
-The last 11.37 seconds went into publishing the function, setting up the address and checking the response. Only then did Marcel [record `ready`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69). The [production address has its own alias](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L45-L56). Opening a preview leaves the live site alone.
+The live site has [a separate production alias](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L57). Marcel puts [CloudFront in front of that address](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39) so the production domain can keep its address as the version behind it changes. This preview leaves production alone.
 
 ## Where the design came from
 
-I started with [Vercel's deployment URLs](https://vercel.com/docs/deployments/generated-urls). I wanted to send someone a link to one particular build and still be able to deploy another change a minute later.
-
 Two projects helped me work out the implementation. Piyush Garg's Vercel clone showed me how an [API launches a Fargate task](https://github.com/piyushgarg-dev/vercel-clone/blob/8a69988450aefef68ebf8704caa6718ec666d3b4/api-server/index.js#L43-L70) and how the [builder uploads its output to S3](https://github.com/piyushgarg-dev/vercel-clone/blob/8a69988450aefef68ebf8704caa6718ec666d3b4/build-server/script.js#L50-L67). In Aether, I followed a job from the [project import request](https://github.com/devsargam/aether/blob/f5895ce7ac628bab6de86a9af0dc49a6dc796e22/apps/nexus/app/api/projects/import/route.ts#L44-L86) into [Forge, its Docker worker](https://github.com/devsargam/aether/blob/f5895ce7ac628bab6de86a9af0dc49a6dc796e22/apps/forge/index.ts#L48-L145).
 
-## What if 500 people click Deploy at once?
+I ended up keeping an important part of [the first implementation](https://github.com/karthiknadar1204/marcel/commit/9cd2cb0be85d58c032bb94d7fe4fed40afe1812f). PostgreSQL still records work before any worker sees it. What changed was how the workers find out there's something to do.
 
-In Marcel today, all 500 requests can generate SQS messages, even though only two deployments can start. If the first hundred requests come from one workspace, only one of those hundred can run at a time.
-
-PostgreSQL already tracks the waiting jobs and enforces both limits. What would we lose if we let PostgreSQL pick the next two jobs and invoked Start directly? That's the question I'll take up in the next post.
+That leaves a question for the next post. If 500 people click **Deploy**, Marcel can send 500 messages even though only two deployments can start. PostgreSQL already knows which jobs are waiting and which owners are busy. What would we lose by letting it select the next two jobs and calling Start directly?
