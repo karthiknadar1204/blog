@@ -572,4 +572,4 @@ Think back to the moment when SQS was empty and my docs were still waiting. Post
 
 If 500 people click **Deploy**, Marcel can send 500 messages even though only two deployments can start. PostgreSQL already knows which jobs are waiting and which owners are busy. What if one small program picked the next two eligible jobs and called Start directly? Who would run that program, and what would happen if it stopped between picking a job and starting it?
 
-That's the question I'll explore in the next post.
+I tested Marcel's scheduler with 500 jobs in PostgreSQL and compared four designs in [What happens when 500 users click Deploy at the same time?](/writing/what-happens-when-500-users-click-deploy)
