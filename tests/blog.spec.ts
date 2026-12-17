@@ -1,0 +1,48 @@
+import { expect, test } from "@playwright/test";
+
+test("navigate the site and keep a theme choice across reloads", async ({ page, colorScheme }) => {
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveClass(new RegExp(`\\b${colorScheme}\\b`));
+  await page.getByRole("button", { name: "Toggle color theme" }).click();
+  const changed = colorScheme === "light" ? /\bdark\b/ : /\blight\b/;
+  await expect(page.locator("html")).toHaveClass(changed);
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(changed);
+
+  for (const name of ["Projects", "About", "Writing"]) {
+    await page.getByRole("navigation").getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  }
+});
+
+test("the archive and RSS feed list the same posts", async ({ page, request }) => {
+  await page.goto("/");
+  const feed = await request.get("/rss.xml");
+  expect(feed.ok()).toBe(true);
+  expect(feed.headers()["content-type"]).toContain("application/rss+xml");
+  const paths = await page.evaluate(xml => {
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    if (!doc.querySelector("rss > channel > title")) throw new Error("Invalid feed");
+    return Array.from(doc.querySelectorAll("item > link"), link => new URL(link.textContent!).pathname);
+  }, await feed.text());
+
+  const links = page.locator("main a[href^='/writing/']");
+  expect(await links.evaluateAll(items => items.map(link => link.getAttribute("href")))).toEqual(paths);
+  if (paths.length === 0) {
+    await expect(page.getByText("No posts yet.")).toBeVisible();
+    return;
+  }
+
+  await links.first().click();
+  await expect(page.locator("article h1")).toBeVisible();
+  await page.getByRole("link", { name: "All writing" }).click();
+  await expect(page).toHaveURL("/");
+});
+
+test("missing posts return 404 and link back to the index", async ({ page }) => {
+  const response = await page.goto("/writing/__missing__");
+  expect(response?.status()).toBe(404);
+  await page.getByRole("link", { name: "Back to writing" }).click();
+  await expect(page).toHaveURL("/");
+});
