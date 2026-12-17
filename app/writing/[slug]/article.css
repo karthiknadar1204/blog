@@ -1,3 +1,5 @@
+@import "./figures.css";
+
 article > time {
   display: block;
   margin-top: 0.875rem;
@@ -103,6 +105,7 @@ article .prose {
   border-radius: 0.625rem;
   background-color: var(--wash) !important;
   tab-size: 2;
+  white-space: pre-wrap;
 }
 
 .dark .shiki, .dark .shiki span {
@@ -113,4 +116,22 @@ article .prose {
   display: inline-block;
   font-size: 0.9375rem;
   margin-top: 3.5rem;
+}
+
+@media (max-width: 36rem) {
+  .prose pre {
+    padding: 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .prose .shiki code {
+    white-space: normal;
+  }
+
+  .prose .shiki .line {
+    display: block;
+    white-space: pre-wrap;
+    padding-left: 1.5em;
+    text-indent: -1.5em;
+  }
 }
