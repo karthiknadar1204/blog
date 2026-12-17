@@ -1,0 +1,38 @@
+.domain-fields {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.domain-fields > div {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  padding: 0.625rem 0.875rem;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+
+.domain-fields > div + div {
+  border-top: 1px solid var(--line);
+}
+
+.domain-fields dt {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.domain-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 500 0.8125rem/1.6 var(--font-geist-mono), monospace;
+  color: var(--ink);
+}
+
+.domain-fields > div:last-child {
+  background: var(--tint);
+}
+
+.domain-fields > div:last-child dd {
+  color: var(--accent);
+}

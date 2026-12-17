@@ -4,6 +4,7 @@ import * as runtime from "react/jsx-runtime";
 import rehypeSlug from "rehype-slug";
 import * as examples from "./deployment-examples";
 import * as scheduling from "./scheduling-examples";
+import * as hosting from "./hosting-examples";
 import remarkGfm from "remark-gfm";
 
 export async function ArticleBody({ source }: { source: string }) {
@@ -20,5 +21,5 @@ export async function ArticleBody({ source }: { source: string }) {
     ],
   });
 
-  return <div className="prose"><Content components={{ ...examples, ...scheduling }} /></div>;
+  return <div className="prose"><Content components={{ ...examples, ...scheduling, ...hosting }} /></div>;
 }

@@ -1,0 +1,127 @@
+---
+title: What happens when you add a custom domain?
+date: 2026-12-17
+description: I connected kitkat.blog to Marcel. Where did the DNS values come from, why did I need two TXT records, and what happens when I remove the domain?
+---
+
+When I typed `kitkat.blog` into **Add domain** on Marcel, the deployment platform I'm building, I expected an IP address. Instead, Marcel gave me a string that started with `marcel-verification=`.
+
+The string lets me prove I control the domain. A different record sends visitors to the blog. I could finish verification while my old site was still online.
+
+## What went into Hostinger?
+
+I already had a production deployment. Hostinger managed my DNS records, the public information that tells browsers where to find `kitkat.blog`. I kept the same [nameservers](https://www.cloudflare.com/learning/dns/dns-records/dns-ns-record/), the servers that answer DNS queries for my domain.
+
+I entered three records. The last two use the same CloudFront address for different purposes.
+
+<DomainRecords />
+
+### 1. How does Marcel know I control the domain?
+
+Anyone can type `kitkat.blog` into a form. But who can put a specific piece of text into its DNS records?
+
+When I click **Add domain**, Marcel [saves the hostname and project ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain.ts#L96-L108). PostgreSQL [generates a random token](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/domain.ts#L6-L12) for that connection. Marcel [turns it into a DNS instruction](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L8-L10) using the hostname and that token. For my domain the result looks like this.
+
+```text
+Name    _marcel.kitkat.blog
+Value   marcel-verification=7c92…
+```
+
+A **TXT** record holds text. I've shortened the example token here. At Hostinger I entered `_marcel` as the name because the editor already adds `.kitkat.blog`. I pasted the full value Marcel gave me.
+
+When I click **Verify**, Marcel [looks up the public TXT records](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L66-L71) for `_marcel.kitkat.blog`. You can make the same query in a terminal.
+
+```bash
+dig +short TXT _marcel.kitkat.blog
+```
+
+If one answer [matches the saved value exactly](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L84-L89), Marcel records when it verified the domain. I ran that check with the published value, then tried a different token. Only the first passed.
+
+A [unique index in PostgreSQL](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/domain.ts#L24-L26) stops two projects from holding a verified claim on the same hostname.
+
+### 2. Why did CloudFront ask for another TXT record?
+
+CloudFront, the AWS service that receives requests for the blog, also checks who controls the domain.
+
+Once I've verified the domain and deployed the project to production, Marcel [asks CloudFront for a target](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L62-L70). It reads the [routing endpoint](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L11-L20) of the default connection group. That's the shared address where CloudFront accepts traffic. Mine was `d31auj4yjg8n5c.cloudfront.net`.
+
+For the root domain, Marcel's managed setup [asks for that address as a second TXT value](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L20-L23) at `_cf-challenge.kitkat.blog`. Marcel checks the answer before it [registers the hostname with CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L30-L48).
+
+A subdomain such as `www.kitkat.blog` skips that second TXT record.
+
+CloudFront saves the link between the hostname and my project's configuration. AWS calls that link a [distribution tenant](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-config-options.html).
+
+### 3. Which record actually sends readers to the blog?
+
+The **ALIAS** at `@`. Hostinger uses `@` as shorthand for the root domain, `kitkat.blog`.
+
+Here's how the [DNS record types](https://www.cloudflare.com/learning/dns/dns-records/) in the editor fit together.
+
+- **A** gives an IPv4 address, such as `192.0.2.10`.
+- **AAAA** gives an IPv6 address, such as `2001:db8::10`.
+- **CNAME** points one hostname at another. Marcel recommends it for a subdomain such as `www.kitkat.blog`.
+- **ALIAS** lets me put a hostname at the root. [Hostinger looks up the target](https://www.hostinger.com/support/10067986-how-to-manage-alias-records-at-hostinger/) and returns IP addresses to visitors.
+
+CloudFront's addresses can change. By saving the hostname, I don't have to keep a list of IPs up to date. I ran both queries below and got several addresses back.
+
+```bash
+dig +short A kitkat.blog
+dig +short AAAA kitkat.blog
+```
+
+So how does a shared IP address get me to *my* blog? When Marcel [configures CloudFront for the project](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L75-L94), it gives CloudFront the address of that project's production site. The hostname `kitkat.blog` selects that configuration. The next time I deploy, Marcel can [change which version is live](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L44-L57) without asking me to edit DNS again.
+
+## When does Marcel show the domain as active?
+
+DNS gets the browser to CloudFront. During the secure connection setup, called TLS, the browser [checks a certificate](https://www.cloudflare.com/learning/ssl/what-happens-in-a-tls-handshake/) for the exact hostname it wants to visit.
+
+In my setup, CloudFront served a [validation token](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/managed-cloudfront-certificates.html) over HTTP so AWS Certificate Manager could issue the certificate. Marcel [attaches the issued certificate](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L57-L87) and waits for CloudFront to report that the hostname is active. It also checks that CloudFront accepts the DNS configuration and that the hostname resolves to an IPv4 or IPv6 address.
+
+Marcel's [final check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain-dns.ts#L25-L27) is short.
+
+```ts
+return !!row.verifiedAt && row.routing &&
+  row.tls === 'active' && !row.removing
+```
+
+This explains how a domain can show **Verified** while HTTPS is still pending.
+
+<details>
+<summary>What if the domain already serves a live site?</summary>
+
+The [existing traffic option](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/domains/setup.ts#L16-L25) changes the order. You leave DNS pointed at the old host and configure a temporary redirect there for the certificate validation path. Once the certificate is ready, you switch traffic. Regular visitors can keep using the old site during validation.
+
+</details>
+
+## Does pointing www at the root redirect the browser?
+
+I tried two addresses that look almost the same.
+
+Opening `http://kitkat.blog/about` returned a [301 redirect](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https-viewers-to-cloudfront.html) to `https://kitkat.blog/about`. CloudFront upgraded the connection to HTTPS.
+
+Then I checked `https://www.kitkat.blog/about`. The CNAME for `www` pointed to `kitkat.blog`, but the secure connection failed. The browser was still asking for `www.kitkat.blog`.
+
+<DomainRedirect />
+
+To redirect visitors, I need both names active in Marcel. I can then [choose the primary domain](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain.ts#L77-L93) and turn on the redirect for the other one.
+
+I ran [Marcel's CloudFront Function](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-routing.ts#L22-L41) locally with that configuration. For `https://www.kitkat.blog/about?ref=home`, it returned this response.
+
+```text
+308 Permanent Redirect
+Location: https://kitkat.blog/about?ref=home
+```
+
+The [308 response](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/308) tells the browser to request the new address. The browser keeps `/about` and `?ref=home`. That's the point at which the address bar changes.
+
+## What happens when I remove the domain?
+
+If other domains redirect to `kitkat.blog`, Marcel asks me to [choose another primary domain or disable those redirects](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/domain.ts#L59-L69) first.
+
+Then Marcel marks the domain as being removed. It [disables the CloudFront tenant](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/domain-tenant.ts#L90-L102), waits for that change to finish deploying and deletes the tenant. A [background check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/domain-checks.ts#L6-L26) retries pending removals. Marcel deletes the database row once the hostname is detached.
+
+Once CloudFront has applied the change, the custom domain stops serving the blog through Marcel. The generated address still works. To [delete the whole project](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L100-L109), I have to remove all its custom domains first.
+
+**The DNS records are still in Hostinger.** If I'm moving the blog, I point the domain at the new host before disconnecting Marcel. If I'm retiring it, I remove the old routing record and the verification records I no longer need. I leave unrelated records, such as email settings, alone.
+
+Some visitors may still get the old DNS answer until its [time to live](https://www.cloudflare.com/learning/cdn/glossary/time-to-live-ttl/), or TTL, expires. If I reconnect the domain later, Marcel creates a fresh token. The old TXT value won't verify the new connection.
