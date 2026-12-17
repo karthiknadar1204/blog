@@ -9,6 +9,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "Karthik Nadar", template: "%s — Karthik Nadar" },
+  alternates: { types: { "application/rss+xml": "/rss.xml" } },
   description: "Personal writing by Karthik Nadar on backend engineering, infrastructure and building Marcel.",
 };
 
@@ -29,6 +30,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <footer>
             <span>© {new Date().getFullYear()} Karthik Nadar</span>
             <ExternalLink href="https://github.com/karthiknadar1204">GitHub</ExternalLink>
+            <a href="/rss.xml">RSS</a>
           </footer>
         </ThemeProvider>
       </body>

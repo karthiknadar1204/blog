@@ -258,7 +258,11 @@ main {
   overflow-wrap: anywhere;
 }
 
-.prose p + p {
+.prose > * {
+  margin-bottom: 0;
+}
+
+.prose > * + * {
   margin-top: 1.25em;
 }
 
@@ -272,6 +276,7 @@ footer {
 
 footer span {
   margin-right: auto;
+  line-height: 1.35;
 }
 
 @media (max-width: 36rem) {

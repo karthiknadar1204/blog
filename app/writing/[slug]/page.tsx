@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArticleBody } from "@/components/article-body";
 import { formatDate, getPosts } from "@/lib/posts";
+import "./article.css";
 
 type Props = PageProps<"/writing/[slug]">;
 
