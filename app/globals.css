@@ -1,0 +1,41 @@
+body {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 4rem 1.5rem;
+  font: 1.0625rem/1.65 var(--font-geist-sans), sans-serif;
+}
+
+h1, h2, h3 {
+  line-height: 1.2;
+  font-weight: 550;
+  letter-spacing: -0.03em;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+time {
+  color: #686868;
+  white-space: nowrap;
+}
+
+.year ul {
+  list-style: none;
+  padding: 0;
+}
+
+.year a {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+code {
+  font: 0.875em/1.6 var(--font-geist-mono), monospace;
+}
+
+pre {
+  overflow-x: auto;
+}
