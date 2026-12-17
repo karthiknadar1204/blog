@@ -39,16 +39,19 @@ function Pair({ left, right }: { left: [string, string]; right: [string, string]
   );
 }
 
+const originalHeading = "Karthik Nadar";
+const editedHeading = "Karthik’s notes";
+
 export function RevisionExample() {
   return <Example name="revision" title="Which heading will Marcel build?" scenes={[
     {
       label: "At import",
-      content: <Pair left={["GitHub · main", "Karthik Nadar"]} right={["Marcel · ea306d3", "Karthik Nadar"]} />,
+      content: <Pair left={["GitHub · main", originalHeading]} right={["Marcel · ea306d3", originalHeading]} />,
       description: "The branch and the commit I selected both contain the original heading.",
     },
     {
       label: "After a new push",
-      content: <Pair left={["GitHub · main", "Karthik’s notes"]} right={["Marcel · ea306d3", "Karthik Nadar"]} />,
+      content: <Pair left={["GitHub · main", editedHeading]} right={["Marcel · ea306d3", originalHeading]} />,
       description: "The branch now contains my edit. This deployment still builds the original heading from ea306d3.",
     },
   ]} />;
@@ -160,13 +163,89 @@ export function AddressExample() {
   return <Example name="address" title="Open the blog after the edit" scenes={[
     {
       label: "Live address",
-      content: <Path steps={["Profile link", "production", "Blog · v1", "Karthik Nadar"]} />,
+      content: <Path steps={["Profile link", "production", "Blog · v1", originalHeading]} />,
       description: "Your friend opens the link in my profile. CloudFront still sends that request to Monday’s version.",
     },
     {
       label: "Preview link",
-      content: <Path steps={["Preview link", "deploy-blog-2", "Blog · v2", "Karthik’s notes"]} />,
+      content: <Path steps={["Preview link", "deploy-blog-2", "Blog · v2", editedHeading]} />,
       description: "You open the link I sent you. It goes straight to Tuesday’s version of the same blog function.",
+    },
+  ]} />;
+}
+
+function BlogLinks({ live }: { live: 1 | 3 }) {
+  return (
+    <div className="example-pair">
+      <div>
+        <span>Preview → v2</span>
+        <b>{editedHeading}</b>
+        <span>preview.example</span>
+      </div>
+      <div>
+        <span>Production → v{live}</span>
+        <b>{live === 1 ? originalHeading : editedHeading}</b>
+        <span>blog.example</span>
+      </div>
+    </div>
+  );
+}
+
+export function PromotionExample() {
+  return <Example name="promotion" title="What do readers see after I click Promote?" scenes={[
+    {
+      label: "Building",
+      content: <BlogLinks live={1} />,
+      description: "Fargate builds Tuesday’s commit with the production settings. The live heading still says Karthik Nadar.",
+    },
+    {
+      label: "Ready",
+      content: <BlogLinks live={3} />,
+      description: "Version 3 passes the checks. Both pages now have the same heading, but the feed links use different domains.",
+    },
+    {
+      label: "Failed",
+      content: <BlogLinks live={1} />,
+      description: "If the build fails instead, Marcel keeps version 1 live. I can fix the edit while readers keep using the blog.",
+    },
+  ]} />;
+}
+
+function BlogVersions({ live, paused }: { live: 1 | 3; paused: boolean }) {
+  return (
+    <div className="release-versions">
+      {[originalHeading, editedHeading, editedHeading].map((heading, index) => {
+        const version = index + 1;
+        const current = live === version;
+        return (
+          <div key={version} data-live={current}>
+            <b>v{version}</b>{heading}
+            {current && <span>← production</span>}
+            {version === 2 && <span>← preview</span>}
+          </div>
+        );
+      })}
+      <small>Automatic updates {paused ? "paused" : "enabled"}</small>
+    </div>
+  );
+}
+
+export function RollbackExample() {
+  return <Example name="rollback" title="Where does the production link point?" scenes={[
+    {
+      label: "Before",
+      content: <BlogVersions live={3} paused={false} />,
+      description: "Readers get version 3. Monday’s version is still available in the same Lambda function.",
+    },
+    {
+      label: "Roll back",
+      content: <BlogVersions live={1} paused />,
+      description: "The same bookmark now opens version 1. The feed works again and the preview stays on version 2.",
+    },
+    {
+      label: "Resume",
+      content: <BlogVersions live={1} paused={false} />,
+      description: "Version 1 stays live. The next successful production deployment can replace it automatically.",
     },
   ]} />;
 }

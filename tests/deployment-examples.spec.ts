@@ -58,3 +58,38 @@ test("compare the response type and production and preview headings", async ({ p
   await expect(route).toHaveText(["Profile link", "production", "Blog · v1", "Karthik Nadar"]);
   await expect(request.getByRole("radio", { name: "RSS feed" })).toBeChecked();
 });
+
+test("promotion changes the live version only after a successful production build", async ({ page }) => {
+  await page.goto(post);
+  const promotion = page.getByRole("group", { name: "What do readers see after I click Promote?" });
+  const links = promotion.locator(".scene:visible .example-pair > div");
+  const preview = ["Preview → v2", "Karthik’s notes", "preview.example"];
+  const original = ["Production → v1", "Karthik Nadar", "blog.example"];
+  await expect(links.first().locator("*")).toHaveText(preview);
+  await expect(links.last().locator("*")).toHaveText(original);
+  await promotion.getByRole("radio", { name: "Ready" }).check();
+  await expect(links.first().locator("*")).toHaveText(preview);
+  await expect(links.last().locator("*")).toHaveText(["Production → v3", "Karthik’s notes", "blog.example"]);
+  await promotion.getByRole("radio", { name: "Failed" }).check();
+  await expect(links.last().locator("*")).toHaveText(original);
+  await expect(links.first().locator("*")).toHaveText(preview);
+});
+
+test("rollback reuses version 1 and resume leaves it live", async ({ page }) => {
+  await page.goto(post);
+  const rollback = page.getByRole("group", { name: "Where does the production link point?" });
+  const scene = rollback.locator(".scene:visible");
+  const versions = scene.locator(".release-versions > div");
+  const live = versions.filter({ hasText: "← production" });
+  const preview = versions.filter({ hasText: "← preview" });
+  await expect(live.locator("b")).toHaveText("v3");
+  await rollback.getByRole("radio", { name: "Roll back" }).check();
+  await expect(live.locator("b")).toHaveText("v1");
+  await expect(preview.locator("b")).toHaveText("v2");
+  await expect(versions.locator("b")).toHaveText(["v1", "v2", "v3"]);
+  await expect(scene.locator("small")).toHaveText("Automatic updates paused");
+  await page.keyboard.press("ArrowRight");
+  await expect(rollback.getByRole("radio", { name: "Resume" })).toBeChecked();
+  await expect(live.locator("b")).toHaveText("v1");
+  await expect(scene.locator("small")).toHaveText("Automatic updates enabled");
+});

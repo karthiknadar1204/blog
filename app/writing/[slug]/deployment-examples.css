@@ -125,7 +125,8 @@
   min-height: 2rem;
 }
 
-.queue-messages code, .queue-slots b, .example-pair > div:last-child, .prose .request-path li:last-child {
+.queue-messages code, .queue-slots b, .example-pair > div:last-child, .prose .request-path li:last-child,
+.release-versions [data-live="true"] {
   color: var(--accent);
   background: var(--tint);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--paper));
@@ -175,6 +176,32 @@
 
 .queue-slots div span {
   border: 1px dashed var(--muted);
+}
+
+.release-versions {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.release-versions > div {
+  display: grid;
+  grid-template-columns: 2rem 1fr 6.75rem;
+  align-items: center;
+  min-height: 2.875rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.release-versions b, .release-versions span {
+  font: 500 0.8125rem/1.5 var(--font-geist-mono), monospace;
+}
+
+.release-versions small {
+  margin-top: 0.25rem;
+  font-size: 0.84375rem;
+  color: var(--muted);
 }
 
 .prose .request-path {

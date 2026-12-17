@@ -460,7 +460,7 @@ Both links open `/` on `marcel-site-blog`. **The link determines which version a
 - The address in my profile goes through [CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L18-L37) to [`production`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39). That name still points to version 1.
 - [Tuesday's preview link](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58) uses the name `deploy-blog-2`. It points to version 2.
 
-AWS calls each name an [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html). When I publish a new production release, Marcel [changes which version `production` points to](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L57). My friend can refresh the same bookmark. Your preview still shows Tuesday's edit.
+AWS calls each name an [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html). I can change the version behind `production` without changing the link in my profile.
 
 <details>
 <summary>How does Marcel create the preview link?</summary>
@@ -488,6 +488,36 @@ Once the checks pass, Marcel [marks the deployment `ready`](https://github.com/k
 When you request `/rss.xml` on the live blog, CloudFront forwards the request to the production version. When your browser requests a JavaScript file under `/_next/static/`, CloudFront can reuse a cached copy. Marcel [configures these paths separately](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L28-L35) using [AWS's managed cache policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html).
 
 </details>
+
+### Why does promoting a preview start another build?
+
+On Wednesday I want everyone to see **Karthik’s notes**. Version 2 already has the right heading. Why can't I point `production` at it?
+
+Suppose I set `SITE_URL` to `https://preview.example` for previews and `https://blog.example` for production. If I made version 2 live, the RSS feed would send my subscribers to the preview.
+
+This blog [reads `SITE_URL` when someone requests the feed](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26). Other apps can write a URL into the HTML [during the build](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L128-L145). Changing a setting later wouldn't change that HTML.
+
+When I click **Promote**, Marcel [queues a new build of Tuesday's exact commit](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/release.ts#L58-L70) with [the production environment variables](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/deployment.ts#L14-L27). A later push to the branch won't change what I promote.
+
+<PromotionExample />
+
+Fargate builds the blog again. Once version 3 [passes its checks](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L64), Marcel [points `production` at version 3](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L67). If the build fails, [version 1 stays live](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L62-L69). Your preview link keeps opening version 2 either way.
+
+### What happens when I roll back?
+
+Suppose version 3 goes live. The home page opens, but a reader tells me the RSS feed is broken. Marcel checked `/`, so it missed the bug in `/rss.xml`.
+
+I select Monday's release and click **Roll back**. Marcel [checks that version 1 previously served production](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/release.ts#L14-L23), [points `production` back to it](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L57) and records the change in PostgreSQL. Version 1 already has Monday's code and settings.
+
+**Rollback skips the build.** Marcel's [integration test counts the build jobs after rollback](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/tests/production-flow.test.ts#L89-L117). There are still three. Fargate never starts a fourth build.
+
+<RollbackExample />
+
+Marcel pauses automatic updates so a new deployment won't replace the version I just restored. [**Resume**](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/release.ts#L52-L55) lets future releases go live automatically. Version 1 stays live until I release something else.
+
+If I later choose **Promote** on version 3, Marcel can [switch versions without rebuilding](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/release.ts#L58-L74). Version 3 already has production settings.
+
+Rolling back the site leaves application data in place. If this blog accepted comments, anything you posted on version 3 would still be in the database.
 
 ## What happened when I deployed this blog
 
