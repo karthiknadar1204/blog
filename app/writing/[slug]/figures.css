@@ -21,10 +21,6 @@
   height: 2.75rem;
 }
 
-.site-paths {
-  row-gap: 1rem;
-}
-
 .pipeline strong {
   display: grid;
   align-content: center;

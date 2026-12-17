@@ -49,19 +49,31 @@ I designed around that difference in lifetimes. A build might need a machine for
 
 Let's follow a first import through the dashboard, using [this blog's repository](https://github.com/karthiknadar1204/blog/tree/ea306d374f3609f3370e0c089a60e4710be47d22) as the example.
 
-<h2 id="import"><small>Step 1 · Import</small>How does Marcel know what to build?</h2>
+<h2 id="import"><small>Step 1 · Import</small>Which files did I ask Marcel to build?</h2>
+
+On my laptop, I open the blog folder and run `bun run build`. Nobody has to tell me which folder to use, which version of the blog I have open or which command to type. I already know.
+
+Marcel needs those answers before it can do the same job on a machine I've never used.
 
 In your workspace, click **Import project**. If you haven't connected GitHub yet, [Marcel asks for access](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/views/import-source.tsx#L8-L16). You then choose a repository inside Marcel. For a private repository, the backend also [checks that the GitHub App can read it](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/github.ts#L102-L117).
 
-I chose to ask for the **root directory** because one repository can contain several applications. Marcel itself has a Next.js app in `client/` and a Hono API in `server/`. Choosing `client/` tells Marcel which app to inspect. This blog has one app, so its root is `./`.
+I pick `karthiknadar1204/blog`. The **root directory** field asks which folder contains the app. The blog has a `package.json` at the top level, so I leave it at `./`. If I were deploying Marcel's dashboard, I'd pick `client/`. The same repository also contains a backend in `server/`.
 
-The [source picker](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/github/source-picker.tsx#L48-L65) loads branches and commits. Say I choose `main` at [commit `ea306d3`](https://github.com/karthiknadar1204/blog/commit/ea306d374f3609f3370e0c089a60e4710be47d22). A branch is a name that can move when I push new code. A commit identifies one revision. If I push a change while the build waits, I still expect Marcel to build the revision I reviewed.
+### What if I push another edit while I'm waiting?
 
-### What the import form can infer
+The [source picker](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/github/source-picker.tsx#L48-L65) shows the branch `main` and the commit [`ea306d3`](https://github.com/karthiknadar1204/blog/commit/ea306d374f3609f3370e0c089a60e4710be47d22). Why save both?
+
+Imagine I click Deploy while the heading on my home page says **Karthik Nadar**. A minute later, I change it to **Karthik's notes** and push the edit. My build still hasn't started.
+
+<RevisionExample />
+
+A branch like `main` points to a commit and can move. The commit ID identifies a particular revision. If Marcel waited until the builder started and asked GitHub for the latest `main`, it could publish a change I hadn't reviewed when I clicked. That's why Marcel saves the full commit ID. I'm using the first seven characters here.
+
+### How did Marcel guess the commands?
 
 Before you submit anything, Marcel [inspects the selected directory](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/framework.ts#L97-L115) through [GitHub's Trees API](https://docs.github.com/en/rest/git/trees). It lists the files and [reads `package.json`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/framework.ts#L83-L94) without installing any dependencies.
 
-Here's what the [framework detector](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/framework.ts#L44-L73) can work out from [this blog's files](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/package.json#L1-L24).
+Here's what Marcel's [framework detector](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/framework.ts#L44-L73) can work out from [this blog's files](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/package.json#L1-L24).
 
 | What Marcel finds | What the builder will do |
 | --- | --- |
@@ -69,19 +81,45 @@ Here's what the [framework detector](https://github.com/karthiknadar1204/marcel/
 | `bun.lock` | Install dependencies with `bun install`. |
 | A `build` script that runs `next build` | Run the script with `bun run build`. |
 
-You can also add environment variables. For example, the blog can use `SITE_URL` to set the base address for links in its RSS feed. I can give the live site a value and leave it unset in previews.
+I can also give the blog a setting called an **environment variable**. For this example, I'll set `SITE_URL` to `https://blog.example` for production. The blog uses that address when it creates links for people who subscribe to new posts. We'll see the actual response later.
 
-<h2 id="submit"><small>Step 2 · Import and deploy</small>One click creates a project and its first deployment</h2>
+<h2 id="submit"><small>Step 2 · Import and deploy</small>What does Marcel save when I click?</h2>
+
+Suppose I close the tab immediately after the deployment page appears. I'd still expect Marcel to finish the build. I'd also want to come back tomorrow and see which version went live.
+
+I took an idea from [Aether's import handler](https://github.com/devsargam/aether/blob/f5895ce7ac628bab6de86a9af0dc49a6dc796e22/apps/nexus/app/api/projects/import/route.ts#L44-L86). The API saves the work so [a separate program](https://github.com/devsargam/aether/blob/f5895ce7ac628bab6de86a9af0dc49a6dc796e22/apps/forge/index.ts#L48-L145) can pick it up in the background. The browser only needs to stay connected long enough to submit the request and receive a reply.
 
 When you click **Import and deploy**, the [import form](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/projects/project-setup.tsx#L61-L69) sends the repository ID, branch, full commit ID, project name, directory and variables. A Next.js server action [checks your workspace session](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/actions/projects.ts#L9-L20) and sends [`POST /api/projects`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/lib/api/projects.ts#L77-L80) to Marcel's Hono API, which runs on Bun.
 
 Why does the API [inspect the source again](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L84-L91)? You could have lost access since opening the page. You could also send a request without ever opening the form. The server checks access and derives the build settings from the repository itself.
 
-I took an idea from [Aether's import handler](https://github.com/devsargam/aether/blob/f5895ce7ac628bab6de86a9af0dc49a6dc796e22/apps/nexus/app/api/projects/import/route.ts#L44-L86), where the request creates a job for [a separate worker](https://github.com/devsargam/aether/blob/f5895ce7ac628bab6de86a9af0dc49a6dc796e22/apps/forge/index.ts#L48-L145). This lets the API respond while the build runs in the background.
+### One blog can have a hundred deployments
 
-In Marcel a **project** stores the repository and its current settings. A **deployment** records one attempt to build a particular revision with the settings chosen at the time. One blog can have a hundred deployments.
+I use PostgreSQL, a database hosted on Neon, to keep track of the work. Let's call the first deployment `blog-1`. Marcel uses longer IDs in practice.
 
-Here's the part of [`createImportedProject`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L118-L138) that connects the two.
+| Record | What it tells me in this example |
+| --- | --- |
+| Project | Use the top folder (`./`) in my `blog` repository. |
+| Deployment | For `blog-1`, build commit `ea306d3` for production using Bun. |
+| Build job | A worker needs to pick up `blog-1` with the variables saved for this build. |
+| Event | Marcel accepted `blog-1` at this time. Its first status is `queued`. |
+
+The project can change over time. The [deployment keeps its own copy of the commit and commands](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L10-L28). Marcel [encrypts the variables](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L109-L116) and [copies the ones for this environment into the job](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/deployment.ts#L14-L28). If I edit `SITE_URL` while the build waits, `blog-1` still gets `https://blog.example`.
+
+### What if only half the work gets saved?
+
+Imagine PostgreSQL saves the project but the next write fails. I'd see a blog in the dashboard with no job to build it.
+
+I used Drizzle, the library Marcel uses to talk to PostgreSQL, to [save these changes together](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L124-L138). PostgreSQL calls this a [transaction](https://www.postgresql.org/docs/current/tutorial-transactions.html). If any write fails, PostgreSQL undoes the other writes in that transaction.
+
+<ImportExample />
+
+A lost reply is different. Say the database saved everything and my Wi-Fi dropped before I saw the confirmation. When I repeat the import, Marcel [looks for the same owner, repository and folder](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L63-L75). That combination [has to be unique](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/project.ts#L25-L28). Marcel returns the existing project and skips creating another build.
+
+<details>
+<summary>Where does the first production deployment come from?</summary>
+
+Here's the part of [`createImportedProject`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L118-L138) that runs after Marcel tries to insert the project.
 
 ```ts
 if (!result?.created) return result;
@@ -96,62 +134,55 @@ const deployment = await enqueueProjectBuild(
 );
 ```
 
-The import automatically queues a **production** deployment. That means Marcel intends to serve the result at the project's live address. A **preview** lets you test a version at its own address without changing the live site.
-
-### What if the import gets interrupted?
-
-Imagine the API saves the project and crashes before it creates the build job. Now you have a project in your dashboard and nothing to deploy it.
-
-To prevent that, I used Drizzle, a database library, to [group the writes into one transaction](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L124-L138) in PostgreSQL, hosted on Neon. Either all the changes take effect or none do.
-
-- Marcel [encrypts the environment variables](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/project.ts#L109-L116) before storing them with the new project.
-- It [copies the selected revision and build commands](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L10-L28) into a deployment and marks it as the candidate for production.
-- It [records the first event, `queued`, and creates a build job](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/deployment.ts#L14-L28) with a copy of the encrypted variables for this environment. Editing a variable later won't change a waiting build.
-
-If the database commits but your connection drops before the response arrives, you can retry the import. A [unique index](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/models/project.ts#L25-L28) identifies the project by owner, repository and root directory. Marcel [returns the existing project](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/project.ts#L63-L75) and the first line in the snippet skips the second build.
-
-Once the API has saved the work, it [sends a build notification](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/project.controller.ts#L38-L45) and returns the project and deployment IDs. The dashboard opens the deployment page. From here on, you can close the tab without interrupting the build.
-
-<details>
-<summary>What changes when you deploy an existing project?</summary>
+If the import finds an existing project, the first line returns early. For a new project, `enqueueProjectBuild` saves the deployment in the same transaction, `tx`. Its target is `production`.
 
 The separate [Deploy form](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/client/components/deployments/deploy-project.tsx#L20-L38) defaults to Preview. It generates a request ID so Marcel can distinguish a retry from an intentional rebuild of the same commit. The API [checks the request ID and the project settings](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/deployment.ts#L35-L49) before it calls the same `enqueueProjectBuild` function.
 
 </details>
 
-<h2 id="queued"><small>Step 3 · Queued</small>Who starts the build?</h2>
+On the first successful import, Marcel [sends a notification and returns the IDs](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/controllers/project.controller.ts#L38-L45). The dashboard opens the deployment page. I don't need to click Deploy a second time. **Import and deploy** already requested a production build, intended for the live address. Later I can make a preview to test an edit at a separate address.
 
-We have a row in a database. How does that turn into a running program?
+<h2 id="queued"><small>Step 3 · Queued</small>If PostgreSQL has the job, why do we need SQS?</h2>
 
-My [first background worker](https://github.com/karthiknadar1204/marcel/blob/f9791ec420c5c6468c0ce6e4e36bc96fa753bde5/server/src/worker.ts#L5-L55) was a Bun program on my laptop. It checked PostgreSQL for new jobs every two seconds when idle. It took very little code, but the program had to stay running even when nobody was deploying.
+We could use PostgreSQL alone for the queue. [My first worker](https://github.com/karthiknadar1204/marcel/blob/f9791ec420c5c6468c0ce6e4e36bc96fa753bde5/server/src/worker.ts#L5-L55) did exactly that. It was a program on my laptop that checked the database every two seconds when idle. If it found a waiting job, it picked it up.
 
-I wanted AWS to start the worker on demand. I used two services for that.
+That worked while the program was running. If I closed it and you clicked Deploy, PostgreSQL would save your request. Who would check the database now?
 
-1. **Amazon SQS** holds messages. The API sends [a message containing only the deployment ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/deployment-queue.ts#L6-L15). The source files and environment variables never pass through this queue.
-2. **AWS Lambda** runs code in response to events. I connected SQS to a function called **Start**. AWS [polls the queue](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) and calls Start with [one message per invocation](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L86-L90). Start uses the ID to look up the deployment in PostgreSQL.
+I wanted AWS to run my worker whenever someone submitted a deployment. Here's what happens for `blog-1`.
 
-Why keep a job in PostgreSQL *and* send a message? The message asks a worker to check a job. Only the database has enough information to decide whether the job can start.
+1. **PostgreSQL remembers the job.** It already has the commit, commands and settings from step 2.
+2. **Amazon SQS holds a message.** SQS stands for Simple Queue Service. After the database save succeeds, the API [sends the deployment ID](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/deployment-queue.ts#L6-L15) to the queue. The whole message looks like `{"deploymentId":"blog-1"}`.
+3. **AWS Lambda runs a function called Start.** AWS [checks SQS for messages](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) on my behalf. I configured it to [give Start one message per call](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L86-L90). Start reads `blog-1`, [looks up the deployment](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L15-L27) and checks whether it can run.
 
-### Two free slots, three requests
+Where does `bun run build` happen? On a separate machine that Start requests later. SQS has no copy of the blog and runs no commands. Its job here ends when AWS delivers the message and Start handles it successfully.
 
-I [set a small limit](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L6-L28) while developing Marcel. At most two deployments can be active at once, with one per workspace owner. A deployment holds its slot from the start of preparation through the end of publishing.
+### Why a job can be queued when SQS is empty
 
-Suppose Start receives three messages in this order.
+I set [two limits](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L6-L28) during development. Marcel can have two active deployments in total, and each workspace owner can have one. A *slot* is permission for one deployment to run. Marcel counts a slot as occupied while the deployment is preparing, building or publishing.
 
-1. My blog takes the first slot.
-2. A second project of mine stays queued. I already have a deployment running.
-3. Your project takes the other slot. You can build while my second project waits.
+Suppose I submit my blog and my docs site. You submit your shop. In this example Start handles the messages in that order. Select **1** through **6** and watch what happens to `docs-1`.
 
-**SQS can now be empty while the dashboard still shows a queued job.** Start handled the second message successfully. AWS can delete it. PostgreSQL still has the waiting job.
+<QueueExample />
 
-When the blog finishes, Marcel [finds the oldest eligible job for each available owner](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L30-L48) and [sends fresh messages](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L24-L32) for the available slots. My second project gets another chance.
+At **3**, Start has checked my docs. It sees my blog already running. It leaves the docs in PostgreSQL as `queued` and returns successfully. AWS removes the handled message. A successful call to Start can mean “I checked, and this job has to wait.”
 
-That design leaves a gap. The API can commit the job and then fail to send the message. A [recovery function](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L128-L139) runs [every ten minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L119) to check for missed or interrupted work. A missed notification can cost minutes of waiting.
+At **4**, your shop starts. Both slots are busy. There are zero messages in SQS and one waiting job in PostgreSQL. That's why the dashboard reads the database to show you what's waiting.
+
+At **5**, my blog finishes. Who remembers to try the docs again? Marcel's [completion handler](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L24-L32) asks PostgreSQL for [the oldest waiting job for each owner with a free slot](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L30-L48). It finds `docs-1` and sends a fresh message with that same ID. At **6**, Start can finally launch it.
+
+<details>
+<summary>What if the API saves the job but never sends the message?</summary>
+
+The database transaction ends before Marcel contacts SQS. Suppose PostgreSQL saves `blog-1` and then the API loses its network connection. The dashboard can still show the job, but Start has no message to read.
+
+When another deployment finishes, Marcel checks for waiting work. If nobody else is building, a [recovery function](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/cloud-build.ts#L128-L139) runs [every ten minutes](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/infra/pipeline.ts#L114-L119) and does the same check. It can send the missing notification. The cost of this design is that a job can sit idle for minutes even when both slots are free.
+
+</details>
 
 <details>
 <summary>What if two workers try to take the last slot?</summary>
 
-Both workers could see one free slot and both decide to take it. To prevent that, [`reserveBuild`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L6-L28) takes a [PostgreSQL advisory lock](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS) before this check.
+Imagine my blog and your shop both try to take the last slot. Both copies of Start could read the same count before either saves its decision. To prevent that, [`reserveBuild`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/orchestration.ts#L6-L28) takes a [PostgreSQL advisory lock](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS) before this check.
 
 ```ts
 const active = await activeOwners(tx);
@@ -160,13 +191,15 @@ if (active.length >= slots || active.includes(candidate.owner))
 return claimBuildJob('queued', { tx, id });
 ```
 
-Only one worker at a time can make that decision. The first marks its deployment `preparing` and commits. The second sees the updated count. The lock ends with the transaction, so neither worker has to hold a database connection for the entire build.
+The lock lets only one worker at a time make that decision. The first marks its deployment `preparing` and commits. The second sees the updated count. The lock ends with the transaction, so neither worker has to hold a database connection for the entire build.
 
 </details>
 
+Let's return to **2** in the example, when my blog gets its slot. Start knows the deployment ID. It still needs the source files.
+
 <h2 id="preparing"><small>Step 4 · Preparing</small>Why put the blog in S3 if it's already on GitHub?</h2>
 
-The blog just got a build slot. The **Start** function [changes the deployment to `preparing`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L29-L41). Let's follow one file, [`app/page.tsx`](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/page.tsx#L6-L18). At commit `ea306d3`, it contains the heading you see on the home page.
+The **Start** function [changes the deployment to `preparing`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/build-queue.ts#L29-L41). Let's follow one file, [`app/page.tsx`](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/page.tsx#L6-L18). At commit `ea306d3`, it contains the heading you see on the home page.
 
 ```tsx
 <h1>Karthik Nadar</h1>
@@ -380,21 +413,55 @@ After recording the result, Marcel [asks S3 to delete the two temporary files](h
 
 ### What actually runs the website?
 
-My [first preview server](https://github.com/karthiknadar1204/marcel/blob/3aaf1c92985932115ff79094100adddd8952b768/server/src/preview.ts#L32-L63) could return a file. That works if a browser requests `logo.svg` and the release contains `logo.svg`.
+Imagine you open the blog at 9 a.m. tomorrow. The machine that ran `bun run build` shut down yesterday. Where does the page come from?
 
-Now take [the blog's RSS feed](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26). When someone opens `/rss.xml`, Next.js runs `app/rss.xml/route.ts`. That code reads the posts and builds the links in the feed. It uses `SITE_URL` if I set it. Otherwise, it uses the hostname from the request. We need somewhere to run that JavaScript.
+My [first preview server](https://github.com/karthiknadar1204/marcel/blob/3aaf1c92985932115ff79094100adddd8952b768/server/src/preview.ts#L32-L63) could send back an existing file. Ask for `logo.svg` and it would find `logo.svg`. That works well until you ask for something the app has to calculate.
 
-I could keep a server running for every deployment. If I made ten previews and opened each once, I'd have ten servers waiting for a second visit.
+Take `/rss.xml`. It's the address a feed reader checks for new posts. There's no finished `rss.xml` file in the [blog repository](https://github.com/karthiknadar1204/blog/tree/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml). There's [a small TypeScript program](https://github.com/karthiknadar1204/blog/blob/ea306d374f3609f3370e0c089a60e4710be47d22/app/rss.xml/route.ts#L7-L26) there instead.
 
-Instead, Publish [gives the ZIP to AWS Lambda](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L60). Lambda saves it as a numbered version of the blog's own function. Let's call the first version **1**. When someone opens the blog, AWS runs version 1 to answer the request.
+Remember `SITE_URL` from the import form? With `SITE_URL=https://blog.example`, the program puts this line in the feed.
 
-Look at the three uses of Lambda in the [architecture diagram](#architecture). Start and Publish run Marcel's code during deployment. The site's function runs the blog's code when someone visits.
+```xml
+<link>https://blog.example/</link>
+```
 
-### How do I know the website starts?
+Change the setting for a new deployment and that line can change without editing the program. Something has to run the code to produce the response.
 
-Publishing a ZIP can succeed even if the server crashes on startup. I'd rather find that out before sending anyone the link.
+### What Lambda does when you open a page
 
-Publish compares the checksum AWS returned for version 1 with the one saved for the ZIP. Then it [creates an address for this deployment](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58).
+On my laptop, I can start a Next.js server and leave it running. I could do that for every preview on Marcel. If I created ten previews in a week and opened each once, I'd have ten servers waiting for a second visit.
+
+I chose a different way to run the blog. **Publish** tells AWS Lambda [where the ZIP is in S3 and which settings to use](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L27-L45). Lambda saves the code and settings together as a numbered version of the blog. Let's call this **version 1**.
+
+When you visit, Lambda runs that version to answer you. Try opening two different paths on the same version.
+
+<RequestExample />
+
+Here's what happens when your feed reader asks for `/rss.xml`.
+
+1. The request reaches the blog's Lambda function. In a fresh environment, [Marcel's startup code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L8-L29) starts the packaged Next.js server and waits until it can accept requests.
+2. Marcel [passes `GET /rss.xml` to Next.js](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L32-L53). Next.js runs the feed program. It reads the posts and creates the XML, including the link above.
+3. Marcel sends the response back to the feed reader. The next time someone visits, AWS [can reuse the same environment](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html) if it's still available.
+
+Starting Next.js takes time, so a request that needs a fresh environment can take longer. In return, I can keep a link to an old preview without keeping a dedicated server running for it.
+
+### Why does Lambda appear three times in the diagram?
+
+Lambda is the AWS service that runs each of these programs. The difference is **which program runs and what starts it**.
+
+| What happened? | Which program runs? | What does it do? |
+| --- | --- | --- |
+| SQS delivers `blog-1`. | Start | Checks for a slot and launches the build if it can. |
+| The build task stops. | Publish | Checks the result and publishes a working version if the build succeeded. |
+| You open the feed. | The blog's own function | Runs Next.js and sends back XML. |
+
+Look again at the [architecture diagram](#architecture). The first two programs run during deployment. Refreshing the feed calls only the third. You could open it a hundred times without starting another build.
+
+### How does Marcel know the link works?
+
+Imagine I upload a perfectly good ZIP, but my app crashes as soon as Next.js starts. AWS could accept the ZIP and still have no page to show you.
+
+After checking that the uploaded code matches the ZIP, Marcel [gives the deployment its own link](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L48-L58). Here's the code that chooses which version that link opens.
 
 ```ts
 const alias = 'deploy-' + deploymentId;
@@ -403,39 +470,32 @@ const host = await routeVersion(
 );
 ```
 
-An [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html) is a name that points to a version. For a deployment ID of `blog-1` (shortened here), `deploy-blog-1` points to version 1. Marcel [creates an HTTPS URL for that alias](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L67-L88). That's the preview link.
+Substitute the ID we've been using. The first line creates the name `deploy-blog-1`. The second tells AWS that anyone opening its [HTTPS URL](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/runtime.ts#L67-L88) should get version 1. AWS calls that name an [alias](https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html).
 
-Marcel visits the link itself. On the first request, [Marcel's startup code](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L8-L29) starts the Next.js server inside Lambda. It [forwards the request](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/runtime.mjs#L32-L53) to Next.js and sends the reply back.
+Marcel is the first visitor. It opens the preview URL and [checks the response](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46). If the server crashes and returns an error, the deployment fails. If the home page returns a successful response with some HTML, it passes.
 
-For this blog, [the check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L30-L46) asks whether the home page returns a successful response with some HTML. A server that crashes would fail. A typo in my heading or even a broken RSS feed could pass. The check only visits the home page.
+There's a limit to that test. I could misspell my name on the home page or break `/rss.xml` and still pass. Marcel only requested `/`.
 
 <h2 id="ready"><small>Step 7 · Ready</small>Which version do readers see?</h2>
 
-The first import was a production deployment. The preview link works, but it opens that particular deployment. I also want an address that I can put in my profile today and keep using after a hundred edits.
+I need two links for two different reasons. When I send you an edit to review, I want you to keep seeing that exact edit. When I put the blog in my profile, I want that address to show the latest version I've released.
 
-Marcel [creates a second alias called `production`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39) and points it to version 1. Then it [sets up CloudFront](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L18-L37), which gives the blog a public address. When you open that address, CloudFront requests the home page from the version that `production` points to.
+For the first import, Marcel points both links to version 1.
 
-Why [test the home page again](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L55-L63)? The first request went straight to the preview URL. The second goes through CloudFront. A mistake in the CloudFront setup could leave the preview working and the live address broken.
+- **Preview link.** The deployment has its own name, `deploy-blog-1`. Its URL opens version 1.
+- **Live link.** Marcel [creates another name, `production`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L30-L39), and [puts CloudFront in front of it](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/integrations/aws/cdn.ts#L18-L37). CloudFront receives requests at a stable public address. For the home page, it asks the version selected by `production` for a response.
 
-Once both checks pass, Marcel [records `ready`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69). If this deployment is still the one scheduled for production, Marcel [records it as the live release](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L67). The next waiting job can take the free slot.
+Marcel [requests the home page a second time](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/host-site.ts#L55-L63), this time through CloudFront. Imagine the preview opens correctly but CloudFront points at the wrong server and returns an error. Testing only the preview would miss that failure.
 
-### Now change the heading
+After both checks pass, Marcel [records `ready`](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/publication-queue.ts#L48-L69). If `blog-1` is still the deployment selected for production, Marcel [records it as the live release](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L67). This is also when my docs site from the [queue example](#queued) gets another chance to start.
 
-Imagine I change `app/page.tsx` to say **Karthik's notes**. I commit the edit and deploy a preview. Marcel runs the same steps again, reuses the builder image and publishes the new ZIP as version 2.
+### What happens to the edit from step 1?
 
-<figure className="pipeline">
-  <div className="log-map site-paths" role="img" aria-label="Readers see Karthik Nadar at the live URL, version 1. The preview URL opens version 2 with the new heading, Karthik's notes.">
-    <strong>Live URL<small>CloudFront</small></strong>
-    <span className="across">live</span>
-    <strong>Version 1<small>Karthik Nadar</small></strong>
-    <strong>Preview URL<small>New deployment</small></strong>
-    <span className="across">preview</span>
-    <strong>Version 2<small>Karthik's notes</small></strong>
-  </div>
-  <figcaption>I can review the new heading without changing what readers see.</figcaption>
-</figure>
+Let's say I deploy **Karthik's notes** as a preview. The new deployment, `blog-2`, gets version 2. Its preview link opens the edit. What will you see if you refresh the link in my profile?
 
-If you refresh the live page, you'll still see **Karthik Nadar**. Saving version 2 didn't change where `production` points. I can share the preview with a friend and decide later whether to release the edit.
+<AddressExample />
+
+You still see **Karthik Nadar**. The live address follows `production`, and `production` still points to version 1. When I release a new version, Marcel can [change which version `production` points to](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/repositories/production.ts#L43-L57) without asking you to update your bookmark.
 
 <details>
 <summary>Does every request reach the site's Lambda function?</summary>
@@ -444,11 +504,11 @@ When you request `/rss.xml` on the live blog, CloudFront forwards the request to
 
 </details>
 
-The original build machine is gone. You can still read the blog because the published version lives in Lambda. Opening the site tomorrow doesn't require another trip to GitHub or another `bun install`.
+The original build machine is gone. The blog still works because Lambda has a published copy of the server and its files. Nobody has to fetch the source from GitHub or run `bun install` when you open the page.
 
 ## What happened when I deployed this blog
 
-I used the [Marcel CLI](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/cli-deployment.ts#L59-L76) to deploy this blog. The dashboard and the CLI both call `enqueueProjectBuild`, so I could see the same stages in the deployment history. The run I measured was a **preview**. It skipped the first production deployment's CloudFront setup and public URL check.
+The six-minute build and the three jobs above were examples. Here's what I measured when I used the [Marcel CLI](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/services/cli-deployment.ts#L59-L76) to deploy this blog. The dashboard and the CLI both call `enqueueProjectBuild`, so I could see the same stages in the deployment history. I requested a **preview**, so this run finished after the preview check. It skipped the extra work of setting up and checking a live CloudFront address.
 
 My first preview failed after 79 seconds. Next.js finished compiling, but Marcel rejected a symbolic link while packaging the files. Changing one line in the Next.js configuration fixed it.
 
@@ -466,7 +526,7 @@ I [changed how Next.js bundles Shiki](https://github.com/karthiknadar1204/blog/c
 
 The next preview produced a 24.9 MB ZIP. To understand why, I rebuilt both commits locally while writing this article and ran [Marcel's file check](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/builder/run.mjs#L56-L81) against each output.
 
-The first build contained a symbolic link for the Shiki plugin. A link points to a file somewhere else. The destination might be missing on the machine that unpacks the ZIP. Marcel checks the link itself with `lstat` and rejects it because it isn't a regular file. With the one-line change, the link disappeared and the same check passed.
+The first build contained a symbolic link for the Shiki plugin. Think of sending me a shortcut to a file on your laptop. If I only have the shortcut, how do I open the file? The same problem can occur when a ZIP moves between machines. Marcel checks the link itself with `lstat` and rejects it because it isn't a regular file. With the one-line change, the link disappeared and the same check passed.
 
 I'd change that [error message](https://github.com/karthiknadar1204/marcel/blob/da8d138110e920746dd6d59cfe16ae4c703c287c/server/src/workers/execute-build.ts#L14-L22) to include the rejected path and the reason. "Unsupported symbolic link" would have told me where to look.
 
@@ -482,7 +542,7 @@ With that one-line fix, [commit `ea306d3`](https://github.com/karthiknadar1204/b
   <figcaption>Time in each stage of the CLI preview. Select a stage to jump to it.</figcaption>
 </figure>
 
-At 88.14 seconds, Marcel recorded that the build had succeeded. The next 11.37 seconds went into publishing the function, setting up its preview URL and checking that the blog could actually serve a page.
+At **88.14 seconds**, the builder had produced a ZIP. At **99.51 seconds**, Marcel had opened a URL and received a page. The **11.37 seconds** between those events went into publishing the function, setting up the link and testing it. That's why the dashboard has separate *Building* and *Publishing* stages.
 
 <details>
 <summary>How I measured this run</summary>
@@ -493,10 +553,10 @@ The code links point to [Marcel at `da8d138`](https://github.com/karthiknadar120
 
 </details>
 
-## Do we still need both queues?
+## Could PostgreSQL handle the queue on its own?
 
-PostgreSQL has been part of Marcel since [the first implementation](https://github.com/karthiknadar1204/marcel/commit/9cd2cb0be85d58c032bb94d7fe4fed40afe1812f) because the dashboard needs to know what happened to every deployment. I added SQS so AWS could start a worker on demand. Now the database also decides which jobs get to run.
+Think back to the moment when SQS was empty and my docs were still waiting. PostgreSQL has been part of Marcel since [the first implementation](https://github.com/karthiknadar1204/marcel/commit/9cd2cb0be85d58c032bb94d7fe4fed40afe1812f) because the dashboard needs to know what happened to every deployment. I added SQS so AWS could start a worker on demand. Now the database also decides which jobs get to run.
 
-If 500 people click **Deploy**, Marcel can send 500 messages even though only two deployments can start. PostgreSQL already knows which jobs are waiting and which owners are busy. What would we gain or lose by having one dispatcher choose the next two eligible jobs and invoke Start directly?
+If 500 people click **Deploy**, Marcel can send 500 messages even though only two deployments can start. PostgreSQL already knows which jobs are waiting and which owners are busy. What if one small program picked the next two eligible jobs and called Start directly? Who would run that program, and what would happen if it stopped between picking a job and starting it?
 
 That's the question I'll explore in the next post.
