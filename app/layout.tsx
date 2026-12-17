@@ -1,3 +1,4 @@
+import MarcelScript from "next/script";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { GeistSans } from "geist/font/sans";
@@ -30,9 +31,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <footer>
             <span>© {new Date().getFullYear()} Karthik Nadar</span>
             <ExternalLink href="https://github.com/karthiknadar1204">GitHub</ExternalLink>
-            <a href="/rss.xml">RSS</a>
+            <a href="/rss.xml" data-ml-goal="open_rss">RSS</a>
           </footer>
         </ThemeProvider>
+        <MarcelScript data-website-id="0f5e3p1s5g120m1f2t0j4f2q" data-hostname="kitkat.blog" src="https://dlnux60eyi2lu.cloudfront.net/js/script.js" />
       </body>
     </html>
   );
