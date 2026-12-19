@@ -24,7 +24,7 @@ export async function GET(request: Request) {
   <channel>
     <title>Karthik Nadar</title>
     <link>${origin}/</link>
-    <description>Writing on backend engineering and infrastructure.</description>
+    <description>Writing on software engineering, infrastructure, AI memory, and context engineering.</description>
     ${items.join("\n    ")}
   </channel>
 </rss>`, {

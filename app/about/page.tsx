@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { ExternalLink } from "@/components/external-link";
 
 export const metadata = { title: "About" };
@@ -8,17 +7,18 @@ export default function About() {
     <>
       <h1>About</h1>
       <div className="prose">
+        <p>I’m Karthik Nadar, a 23-year-old software engineer from Mumbai.</p>
         <p>
-          I’m Karthik Nadar. I like taking apart the tools I use every day
-          and building small versions of them to see how they work.
+          I like to reverse engineer the software I use. When a feature makes me
+          curious, I try to build a small version of it. This is where I write
+          about what I tried, what broke, and what I learned.
         </p>
         <p>
-          I started <Link href="/projects">Marcel</Link> because I wanted to know
-          what happens when you click Deploy. So far, that’s taken me through
-          build queues, container isolation, DNS, and request tracing.
+          I love working on AI memory and context engineering. If I come back to
+          a project after a month, how can an AI assistant tell which decisions
+          still hold and which ones I’ve changed my mind about?
         </p>
         <p>
-          This is where I’ll share what I learn along the way.
           You can find my code on <ExternalLink href="https://github.com/karthiknadar1204">GitHub</ExternalLink>.
         </p>
       </div>

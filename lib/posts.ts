@@ -29,6 +29,8 @@ async function readPost(file: string) {
   return {
     slug,
     title: data.title.trim(),
+    series: typeof data.series === "string" ? data.series.trim() || undefined : undefined,
+    part: typeof data.part === "number" ? data.part : 0,
     date: publicationDate(data.date, file),
     description: typeof data.description === "string" ? data.description : undefined,
     content,
