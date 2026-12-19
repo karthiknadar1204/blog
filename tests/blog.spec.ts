@@ -18,6 +18,24 @@ test("navigate the site and keep a theme choice across reloads", async ({ page, 
   }
 });
 
+test("the Vercel series shows all three links in reading order", async ({ page }) => {
+  await page.goto("/");
+  const series = page.getByRole("region", { name: "Vercel" });
+  const posts = series.getByRole("listitem").getByRole("link");
+  await expect(posts).toHaveCount(3);
+  for (const [index, slug] of [
+    "what-happens-when-you-click-deploy",
+    "what-happens-when-500-users-click-deploy",
+    "how-marcel-connects-a-custom-domain",
+  ].entries()) {
+    await expect(posts.nth(index)).toBeVisible();
+    await expect(posts.nth(index)).toHaveAttribute("href", "/writing/" + slug);
+  }
+  await series.getByRole("link", { name: "Vercel" }).click();
+  await expect(page).toHaveURL("/#vercel");
+  await expect(posts.last()).toBeVisible();
+});
+
 test("the archive and RSS feed list the same posts", async ({ page, request }) => {
   await page.goto("/");
   const feed = await request.get("/rss.xml");
@@ -30,7 +48,8 @@ test("the archive and RSS feed list the same posts", async ({ page, request }) =
   }, await feed.text());
 
   const links = page.locator("main a[href^='/writing/']");
-  expect(await links.evaluateAll(items => items.map(link => link.getAttribute("href")))).toEqual(paths);
+  const archive = await links.evaluateAll(items => items.map(link => link.getAttribute("href")));
+  expect(archive.sort()).toEqual(paths.sort());
   if (paths.length === 0) {
     await expect(page.getByText("No posts yet.")).toBeVisible();
     return;

@@ -208,14 +208,33 @@ main {
   color: var(--muted);
 }
 
-.year {
-  display: grid;
-  grid-template-columns: 5.25rem 1fr;
-  align-items: baseline;
+.post-group {
   margin-top: 1.5rem;
 }
 
-.year h3, time {
+.post-group header, .post-group h3 a {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.post-group header {
+  justify-content: space-between;
+  margin-bottom: 0.25rem;
+}
+
+.post-group h3 a {
+  padding-block: 0.35rem;
+}
+
+.post-group h3 svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.post-group header span, time {
   color: var(--muted);
   white-space: nowrap;
   font-size: 0.9375rem;
@@ -223,13 +242,37 @@ main {
   font-weight: 400;
 }
 
-.year ul {
-  min-width: 0;
+.post-group ul {
   padding: 0;
   list-style: none;
 }
 
-.year a {
+.series li {
+  position: relative;
+  padding-left: 2rem;
+  --branch: color-mix(in srgb, var(--ink) 12%, var(--line));
+}
+
+.series li::before, .series li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 0.55rem;
+  top: 0;
+  border-left: 1px solid var(--branch);
+}
+
+.series li::before {
+  width: 0.9rem;
+  height: calc(0.5rem + 0.75em);
+  border-bottom: 1px solid var(--branch);
+  border-bottom-left-radius: 0.45rem;
+}
+
+.series li::after {
+  bottom: 0;
+}
+
+.post-group li a {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -240,7 +283,11 @@ main {
   overflow-wrap: anywhere;
 }
 
-.year a:hover span {
+.post-group li span {
+  text-wrap: pretty;
+}
+
+.post-group li a:hover span, .post-group h3 a:hover {
   text-decoration: underline;
   text-decoration-thickness: 1px;
 }
@@ -305,8 +352,8 @@ footer span {
     stroke-width: 1.5;
   }
 
-  .year {
-    display: block;
+  .post-group li a {
+    gap: 0.625rem;
   }
 
   footer {
