@@ -183,14 +183,14 @@ main {
   text-wrap: pretty;
 }
 
-.intro a, .prose a, .back {
+.prose a, .back {
   color: var(--ink);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--ink) 30%, transparent);
   text-decoration-thickness: 1px;
 }
 
-.intro a:hover, .prose a:hover, .back:hover, .project a:hover {
+.prose a:hover, .back:hover {
   text-decoration: underline;
   text-decoration-color: var(--ink);
 }
@@ -243,14 +243,6 @@ main {
 .year a:hover span {
   text-decoration: underline;
   text-decoration-thickness: 1px;
-}
-
-.project {
-  margin-top: 2.5rem;
-}
-
-.project p {
-  margin-top: 0.5rem;
 }
 
 .prose {

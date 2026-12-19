@@ -11,7 +11,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: { default: "Karthik Nadar", template: "%s — Karthik Nadar" },
   alternates: { types: { "application/rss+xml": "/rss.xml" } },
-  description: "Personal writing by Karthik Nadar on backend engineering, infrastructure and building Marcel.",
+  description: "Karthik Nadar writes about reverse engineering software, backend systems, AI memory, and context engineering.",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { Landscape } from "@/components/landscape";
-import { ExternalLink } from "@/components/external-link";
 import { formatDate, getPosts } from "@/lib/posts";
 
 export default async function Writing() {
@@ -11,9 +10,8 @@ export default async function Writing() {
     <>
       <h1>Karthik Nadar</h1>
       <p className="intro">
-        I’m a software engineer building{" "}
-        <ExternalLink href="https://github.com/karthiknadar1204/marcel">Marcel</ExternalLink>,
-        a deployment platform. I write about backend systems, infrastructure, and how software gets to production.
+        I’m a software engineer from Mumbai. I write about how software works,
+        from backend systems and infrastructure to AI memory and context engineering.
       </p>
       <Landscape />
       <section aria-labelledby="writing">

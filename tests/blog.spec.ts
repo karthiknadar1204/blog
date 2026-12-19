@@ -9,8 +9,10 @@ test("navigate the site and keep a theme choice across reloads", async ({ page, 
   await page.reload();
   await expect(page.locator("html")).toHaveClass(changed);
 
-  for (const name of ["Projects", "About", "Writing"]) {
-    await page.getByRole("navigation").getByRole("link", { name }).click();
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav.getByRole("link")).toHaveText(["Writing", "About"]);
+  for (const name of ["About", "Writing"]) {
+    await nav.getByRole("link", { name }).click();
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   }

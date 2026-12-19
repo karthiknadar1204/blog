@@ -6,7 +6,6 @@ import { ThemeToggle } from "./theme-toggle";
 
 const links = [
   { href: "/", label: "Writing" },
-  { href: "/projects", label: "Projects" },
   { href: "/about", label: "About" },
 ];
 
