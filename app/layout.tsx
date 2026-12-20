@@ -34,7 +34,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <a href="/rss.xml" data-ml-goal="open_rss">RSS</a>
           </footer>
         </ThemeProvider>
-        <MarcelScript data-website-id="66470c3a6h2e6o3f5c3n5v1j" data-hostname="kitkat.blog" src="https://dlnux60eyi2lu.cloudfront.net/js/script.js" />
+        <MarcelScript data-website-id="6o0p1p6e2y6y5z2v045y100o" data-hostname="kitkat.blog" src="https://dlnux60eyi2lu.cloudfront.net/js/script.js" />
       </body>
     </html>
   );
